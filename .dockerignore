@@ -1,0 +1,8 @@
+.git
+.gitignore
+.env
+*.log
+.DS_Store
+node_modules
+server/vision_ocr
+server/__pycache__

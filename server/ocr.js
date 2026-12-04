@@ -21,6 +21,10 @@ const MIME_TO_EXT = {
   'image/gif': 'gif',
 };
 
+const BULLET_RE = /^[•·▪▫◦‣⁃\-*]\s+/;
+const HANDLE_RE = /^@[a-zA-Z0-9_.-]+$/;
+const NUMERIC_OR_METRIC_RE = /^[\d.,%+\-/:KMBkmb万亿\s]+$/;
+
 function filterNoiseBoxes(boxes, imgWidth, imgHeight) {
   return (boxes || []).filter((b) => {
     const text = (b.text || '').trim();
@@ -32,8 +36,151 @@ function filterNoiseBoxes(boxes, imgWidth, imgHeight) {
     if (/^[^a-zA-Z0-9\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+$/.test(text)) {
       return false;
     }
+    // Skip tiny isolated single-letter icon artifacts (e.g. badge "x" icon)
+    if (text.length === 1 && /^[a-zA-Z]$/.test(text) && pxW < 28 && pxH < 28) {
+      return false;
+    }
     return true;
   });
+}
+
+function isIsolatedToken(text) {
+  const t = text.trim();
+  return BULLET_RE.test(t) || HANDLE_RE.test(t) || NUMERIC_OR_METRIC_RE.test(t);
+}
+
+function joinLineTexts(prevText, nextText) {
+  const a = prevText.trim();
+  const b = nextText.trim();
+  if (!a) return b;
+  if (!b) return a;
+  if (a.endsWith('-') && /^[a-zA-Z]/.test(b)) {
+    return a.slice(0, -1) + b;
+  }
+  const endsCjk = /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af。，！？、：；）】」』]$/.test(a);
+  const startsCjk = /^[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af（【「『]/.test(b);
+  return endsCjk && startsCjk ? `${a}${b}` : `${a} ${b}`;
+}
+
+/**
+ * Merge consecutive OCR lines belonging to the same prose paragraph while keeping
+ * separate columns, bullets, @handles, and UI metric labels independent.
+ */
+export function mergeBoxesIntoParagraphs(boxes) {
+  if (!boxes || boxes.length <= 1) {
+    return (boxes || []).map((b) => ({ ...b, lineHeight: b.height, lineCount: 1 }));
+  }
+
+  const sorted = [...boxes].sort((a, b) => {
+    const dy = a.y - b.y;
+    const tol = Math.min(a.height, b.height) * 0.45;
+    if (Math.abs(dy) > tol) return dy;
+    return a.x - b.x;
+  });
+
+  const groups = [];
+
+  for (const box of sorted) {
+    let matchedGroup = null;
+
+    // Search backwards for the closest preceding group that this line continues
+    for (let i = groups.length - 1; i >= 0; i -= 1) {
+      const g = groups[i];
+      const last = g.lastLine;
+
+      // Stop searching if group is too far above
+      if (box.y - (last.y + last.height) > g.avgLineHeight * 1.3) {
+        continue;
+      }
+
+      if (isIsolatedToken(last.text) || isIsolatedToken(box.text)) {
+        continue;
+      }
+
+      // Must be on a subsequent line (not side-by-side column on the same row)
+      if (box.y < last.y + last.height * 0.45) {
+        continue;
+      }
+
+      // Similar font height
+      const heightRatio = box.height / g.avgLineHeight;
+      if (heightRatio < 0.68 || heightRatio > 1.48) {
+        continue;
+      }
+
+      // Tight vertical prose spacing (distinct paragraphs separated by blank lines stay separate)
+      const vGap = box.y - (last.y + last.height);
+      if (vGap < -g.avgLineHeight * 0.35 || vGap > g.avgLineHeight * 0.85) {
+        continue;
+      }
+
+      // Left-aligned or horizontally overlapping column check
+      const xStartDiff = Math.abs(box.x - g.x);
+      const overlapStart = Math.max(g.x, box.x);
+      const overlapEnd = Math.min(g.x + g.width, box.x + box.width);
+      const overlap = Math.max(0, overlapEnd - overlapStart);
+      const minW = Math.min(g.width, box.width);
+      const aligned = xStartDiff <= Math.max(g.avgLineHeight * 1.6, 0.045) || (minW > 0 && overlap / minW >= 0.5);
+      if (!aligned) {
+        continue;
+      }
+
+      // Guard against merging two short independent UI labels (e.g. "Context Window" + "75% used")
+      const looksLikeProse =
+        g.lineCount > 1 ||
+        last.text.length >= 18 ||
+        last.width >= 0.32 ||
+        /[,;:\-–—]$/.test(last.text.trim());
+      if (!looksLikeProse) {
+        continue;
+      }
+
+      matchedGroup = g;
+      break;
+    }
+
+    if (matchedGroup) {
+      const prevBottom = matchedGroup.y + matchedGroup.height;
+      const prevRight = matchedGroup.x + matchedGroup.width;
+      const nextRight = box.x + box.width;
+      const nextBottom = box.y + box.height;
+
+      matchedGroup.x = Math.min(matchedGroup.x, box.x);
+      matchedGroup.y = Math.min(matchedGroup.y, box.y);
+      matchedGroup.width = Math.max(prevRight, nextRight) - matchedGroup.x;
+      matchedGroup.height = Math.max(prevBottom, nextBottom) - matchedGroup.y;
+      matchedGroup.text = joinLineTexts(matchedGroup.text, box.text);
+      matchedGroup.confidence = Math.min(matchedGroup.confidence, box.confidence);
+      matchedGroup.avgLineHeight =
+        (matchedGroup.avgLineHeight * matchedGroup.lineCount + box.height) /
+        (matchedGroup.lineCount + 1);
+      matchedGroup.lineCount += 1;
+      matchedGroup.lastLine = box;
+    } else {
+      groups.push({
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
+        text: box.text.trim(),
+        confidence: box.confidence,
+        avgLineHeight: box.height,
+        lineCount: 1,
+        lastLine: box,
+      });
+    }
+  }
+
+  return groups.map((g) => ({
+    x: g.x,
+    y: g.y,
+    width: g.width,
+    height: g.height,
+    text: g.text,
+    confidence: g.confidence,
+    lineHeight: g.avgLineHeight,
+    lineCount: g.lineCount,
+  }));
 }
 
 async function writeTempImage(dataUrl) {
@@ -67,11 +214,12 @@ async function runVisionOcr(imagePath, langs = 'zh-Hans,en-US,ja-JP,ko-KR') {
     maxBuffer: 4 * 1024 * 1024,
   });
   const parsed = JSON.parse(stdout);
+  const filtered = filterNoiseBoxes(parsed.boxes, parsed.width, parsed.height);
   return {
     engine: 'apple-vision',
     width: parsed.width,
     height: parsed.height,
-    boxes: filterNoiseBoxes(parsed.boxes, parsed.width, parsed.height),
+    boxes: mergeBoxesIntoParagraphs(filtered),
   };
 }
 
@@ -85,11 +233,12 @@ async function runWindowsOcr(imagePath) {
     { timeout: 20000, maxBuffer: 4 * 1024 * 1024 }
   );
   const parsed = JSON.parse(stdout.trim());
+  const filtered = filterNoiseBoxes(parsed.boxes, parsed.width, parsed.height);
   return {
     engine: 'windows-ocr',
     width: parsed.width,
     height: parsed.height,
-    boxes: filterNoiseBoxes(parsed.boxes, parsed.width, parsed.height),
+    boxes: mergeBoxesIntoParagraphs(filtered),
   };
 }
 
@@ -100,11 +249,12 @@ async function runRapidOcr(imagePath) {
     maxBuffer: 4 * 1024 * 1024,
   });
   const parsed = JSON.parse(stdout.trim());
+  const filtered = filterNoiseBoxes(parsed.boxes, parsed.width, parsed.height);
   return {
     engine: 'rapidocr',
     width: parsed.width,
     height: parsed.height,
-    boxes: filterNoiseBoxes(parsed.boxes, parsed.width, parsed.height),
+    boxes: mergeBoxesIntoParagraphs(filtered),
   };
 }
 
@@ -197,10 +347,11 @@ function groupTesseractWords(tsvText) {
     height: (s.bottom - s.top) / imgHeight,
   }));
 
+  const filtered = filterNoiseBoxes(boxes, imgWidth, imgHeight);
   return {
     width: imgWidth,
     height: imgHeight,
-    boxes: filterNoiseBoxes(boxes, imgWidth, imgHeight),
+    boxes: mergeBoxesIntoParagraphs(filtered),
   };
 }
 
@@ -220,8 +371,7 @@ async function runTesseractOcr(imagePath) {
 }
 
 /**
- * Detect image text across platforms:
- * macOS Apple Vision -> Windows WinRT OCR -> RapidOCR (Linux/Docker) -> Tesseract fallback.
+ * Detect image text across platforms and merge wrapped lines into semantic paragraphs.
  */
 export async function detectImageText(dataUrl, langs) {
   const tempPath = await writeTempImage(dataUrl);

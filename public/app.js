@@ -50,6 +50,20 @@ const state = {
   textDebounceTimer: null,
   textAbortController: null,
   browserTranslators: new Map(),
+  lightbox: {
+    open: false,
+    mode: 'result', // 'source' | 'result'
+    scale: 1,
+    tx: 0,
+    ty: 0,
+    pointers: new Map(),
+    lastPinchDist: null,
+    dragging: false,
+    dragStartX: 0,
+    dragStartY: 0,
+    startTx: 0,
+    startTy: 0,
+  },
 };
 
 const el = {
@@ -114,6 +128,19 @@ const el = {
   btnCheckOllama: document.getElementById('btn-check-ollama'),
   ollamaStatusText: document.getElementById('ollama-status-text'),
   btnSaveSettings: document.getElementById('btn-save-settings'),
+
+  // Lightbox
+  imageLightbox: document.getElementById('image-lightbox'),
+  lightboxStage: document.getElementById('lightbox-stage'),
+  lightboxCanvas: document.getElementById('lightbox-canvas'),
+  lbModeSource: document.getElementById('lb-mode-source'),
+  lbModeResult: document.getElementById('lb-mode-result'),
+  btnCloseLightbox: document.getElementById('btn-close-lightbox'),
+  lbZoomOut: document.getElementById('lb-zoom-out'),
+  lbZoomIn: document.getElementById('lb-zoom-in'),
+  lbZoomLabel: document.getElementById('lb-zoom-label'),
+  lbZoomFit: document.getElementById('lb-zoom-fit'),
+  lbZoomActual: document.getElementById('lb-zoom-actual'),
 };
 
 function setStatus(text, tone = '') {
@@ -396,8 +423,8 @@ function sampleBoxColors(imgData, imgW, imgH, bx, by, bw, bh) {
   const bB = median(bgB);
 
   const innerSamples = [];
-  const iStepX = Math.max(1, Math.floor(bw / 20));
-  const iStepY = Math.max(1, Math.floor(bh / 10));
+  const iStepX = Math.max(1, Math.floor(bw / 44));
+  const iStepY = Math.max(1, Math.floor(bh / 28));
   for (let y = by + 1; y < by + bh - 1; y += iStepY) {
     for (let x = bx + 1; x < bx + bw - 1; x += iStepX) {
       const ix = Math.max(0, Math.min(imgW - 1, Math.round(x)));
@@ -411,7 +438,7 @@ function sampleBoxColors(imgData, imgW, imgH, bx, by, bw, bh) {
   }
 
   innerSamples.sort((a, b) => b.dist - a.dist);
-  const topCount = Math.max(1, Math.floor(innerSamples.length * 0.2));
+  const topCount = Math.max(3, Math.floor(innerSamples.length * 0.06));
   const top = innerSamples.slice(0, topCount);
 
   let fR = median(top.map((p) => p.r));
@@ -431,6 +458,44 @@ function sampleBoxColors(imgData, imgW, imgH, bx, by, bw, bh) {
     bg: `rgb(${bR}, ${bG}, ${bB})`,
     fg: `rgb(${fR}, ${fG}, ${fB})`,
   };
+}
+
+function wrapParagraphLines(ctx, text, maxWidth) {
+  const lines = [];
+  const paragraphs = text.split('\n');
+
+  for (const para of paragraphs) {
+    const trimmed = para.trim();
+    if (!trimmed) {
+      lines.push('');
+      continue;
+    }
+
+    // Tokenize into Latin word+space chunks or single CJK chars so wrapping works cleanly for any script
+    const tokens = trimmed.match(/[A-Za-z0-9@._/:+-]+\s*|[^\s]/g) || [trimmed];
+    let current = '';
+
+    for (const tok of tokens) {
+      const candidate = current + tok;
+      if (current && ctx.measureText(candidate.trimEnd()).width > maxWidth) {
+        // Keep closing punctuation attached to the current line if slightly over, or move last char if needed
+        if (/^[，。！？、：；）】」』,.!?;:)]+$/.test(tok.trim()) && current.length > 1) {
+          lines.push((current + tok.trim()).trimEnd());
+          current = '';
+          continue;
+        }
+        lines.push(current.trimEnd());
+        current = tok.trimStart();
+      } else {
+        current = candidate;
+      }
+    }
+    if (current.trim()) {
+      lines.push(current.trimEnd());
+    }
+  }
+
+  return lines.length ? lines : [text];
 }
 
 function drawRoundedRect(ctx, x, y, w, h, r) {
@@ -459,6 +524,7 @@ function renderTranslatedCanvas() {
   ctx.drawImage(img, 0, 0, w, h);
 
   const imgData = ctx.getImageData(0, 0, w, h);
+  const fontFamily = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif';
 
   for (const block of state.blocks) {
     const text = (block.translated || '').trim();
@@ -468,11 +534,13 @@ function renderTranslatedCanvas() {
     const by = Math.round(block.y * h);
     const bw = Math.max(8, Math.round(block.width * w));
     const bh = Math.max(8, Math.round(block.height * h));
+    const singleLineH = Math.max(10, Math.round((block.lineHeight || block.height) * h));
+    const isMultiLine = (block.lineCount || 1) > 1;
 
     const { bg, fg } = sampleBoxColors(imgData, w, h, bx, by, bw, bh);
 
-    const padX = Math.max(2, Math.round(bh * 0.14));
-    const padY = Math.max(2, Math.round(bh * 0.14));
+    const padX = Math.min(4, Math.max(2, Math.round(singleLineH * 0.14)));
+    const padY = Math.min(4, Math.max(2, Math.round(singleLineH * 0.16)));
     ctx.fillStyle = bg;
     drawRoundedRect(
       ctx,
@@ -480,15 +548,45 @@ function renderTranslatedCanvas() {
       Math.max(0, by - padY),
       Math.min(w - Math.max(0, bx - padX), bw + padX * 2),
       Math.min(h - Math.max(0, by - padY), bh + padY * 2),
-      Math.min(4, bh * 0.18)
+      Math.min(5, singleLineH * 0.18)
     );
+
+    const fontWeight = singleLineH > 26 ? '600' : '400';
+
+    if (isMultiLine) {
+      const maxParaWidth = Math.max(bw, Math.min(w - bx - 6, bw + 8));
+      const maxParaHeight = bh + padY * 2;
+      let fontSize = Math.min(44, Math.max(11, Math.round(singleLineH * 0.9)));
+      let lines = [text];
+      const lineSpacing = 1.3;
+
+      while (fontSize >= 10) {
+        ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+        lines = wrapParagraphLines(ctx, text, maxParaWidth);
+        const totalH = lines.length * fontSize * lineSpacing;
+        if (totalH <= maxParaHeight || fontSize === 10) {
+          break;
+        }
+        fontSize -= 1;
+      }
+
+      const lineStep = fontSize * lineSpacing;
+      const totalTextH = lines.length * lineStep;
+      const startY = by + Math.max(0, (bh - totalTextH) / 2) + lineStep * 0.5;
+
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i < lines.length; i += 1) {
+        ctx.fillText(lines[i], bx, startY + i * lineStep);
+      }
+      continue;
+    }
 
     const isRightAligned = block.x + block.width > 0.7 && block.width < 0.28;
     const isNumericLike = /^[\d.,%+\-万亿KMBkmbtoken\s]+$/i.test(text);
 
-    const fontFamily = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
-    const fontWeight = bh > 26 ? '600' : '500';
-    let fontSize = Math.max(10, Math.round(bh * 0.84));
+    let fontSize = Math.max(11, Math.round(singleLineH * 0.9));
     const maxAllowedWidth = isRightAligned
       ? Math.max(bw * 1.3, bw + 36)
       : Math.min(w - bx - 6, Math.max(bw * 1.25, bw + 36));
@@ -513,6 +611,9 @@ function renderTranslatedCanvas() {
   }
 
   drawOverlayBoxes();
+  if (state.lightbox.open) {
+    renderLightboxCanvas();
+  }
 }
 
 function drawOverlayBoxes() {
@@ -875,6 +976,190 @@ el.btnSaveSettings.addEventListener('click', () => {
   state.prefs.ollamaModel = el.inputOllamaModel.value.trim() || 'qwen2.5:7b';
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.prefs));
   closeSettings();
+});
+
+// ---------- Lightbox (Click-to-Zoom, Wheel Zoom, Drag Pan, Pinch Zoom) ----------
+function applyLightboxTransform() {
+  const { tx, ty, scale } = state.lightbox;
+  el.lightboxCanvas.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+  el.lbZoomLabel.textContent = `${Math.round(scale * 100)}%`;
+}
+
+function renderLightboxCanvas() {
+  const img = state.imageElement;
+  if (!img) return;
+  const canvas = el.lightboxCanvas;
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  if (state.lightbox.mode === 'result' && el.resultCanvas.width > 0) {
+    ctx.drawImage(el.resultCanvas, 0, 0, w, h);
+  } else {
+    ctx.drawImage(img, 0, 0, w, h);
+  }
+}
+
+function getFitScale() {
+  const img = state.imageElement;
+  if (!img) return 1;
+  const rect = el.lightboxStage.getBoundingClientRect();
+  const availW = Math.max(200, rect.width - 48);
+  const availH = Math.max(200, rect.height - 96);
+  return Math.min(2.0, availW / img.naturalWidth, availH / img.naturalHeight);
+}
+
+function setLightboxZoomAt(newScale, clientX, clientY) {
+  const clamped = Math.max(0.25, Math.min(8, newScale));
+  const rect = el.lightboxStage.getBoundingClientRect();
+  const mx = clientX !== undefined ? clientX - rect.left : rect.width / 2;
+  const my = clientY !== undefined ? clientY - rect.top : rect.height / 2;
+  const oldScale = state.lightbox.scale;
+
+  state.lightbox.tx = mx - ((mx - state.lightbox.tx) / oldScale) * clamped;
+  state.lightbox.ty = my - ((my - state.lightbox.ty) / oldScale) * clamped;
+  state.lightbox.scale = clamped;
+  applyLightboxTransform();
+}
+
+function resetLightboxToScale(targetScale) {
+  const img = state.imageElement;
+  if (!img) return;
+  const rect = el.lightboxStage.getBoundingClientRect();
+  state.lightbox.scale = targetScale;
+  state.lightbox.tx = (rect.width - img.naturalWidth * targetScale) / 2;
+  state.lightbox.ty = (rect.height - img.naturalHeight * targetScale) / 2;
+  applyLightboxTransform();
+}
+
+function setLightboxMode(mode) {
+  if (mode === 'result' && el.resultCanvas.width === 0) {
+    mode = 'source';
+  }
+  state.lightbox.mode = mode;
+  el.lbModeSource.classList.toggle('active', mode === 'source');
+  el.lbModeResult.classList.toggle('active', mode === 'result');
+  el.lbModeResult.disabled = el.resultCanvas.width === 0;
+  renderLightboxCanvas();
+}
+
+function openLightbox(mode) {
+  if (!state.imageElement) return;
+  state.lightbox.open = true;
+  el.imageLightbox.classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  setLightboxMode(mode);
+  requestAnimationFrame(() => {
+    resetLightboxToScale(getFitScale());
+  });
+}
+
+function closeLightbox() {
+  state.lightbox.open = false;
+  state.lightbox.pointers.clear();
+  state.lightbox.dragging = false;
+  el.imageLightbox.classList.add('hidden');
+  document.body.style.overflow = '';
+}
+
+el.sourceCanvasWrap.addEventListener('click', () => openLightbox('source'));
+el.resultCanvasWrap.addEventListener('click', () => openLightbox('result'));
+el.lbModeSource.addEventListener('click', () => setLightboxMode('source'));
+el.lbModeResult.addEventListener('click', () => setLightboxMode('result'));
+el.btnCloseLightbox.addEventListener('click', closeLightbox);
+
+el.lbZoomIn.addEventListener('click', () => setLightboxZoomAt(state.lightbox.scale * 1.25));
+el.lbZoomOut.addEventListener('click', () => setLightboxZoomAt(state.lightbox.scale / 1.25));
+el.lbZoomFit.addEventListener('click', () => resetLightboxToScale(getFitScale()));
+el.lbZoomActual.addEventListener('click', () => resetLightboxToScale(1));
+
+el.lightboxStage.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const factor = Math.exp(-e.deltaY * 0.0022);
+  setLightboxZoomAt(state.lightbox.scale * factor, e.clientX, e.clientY);
+}, { passive: false });
+
+el.lightboxStage.addEventListener('dblclick', (e) => {
+  const fit = getFitScale();
+  const target = Math.abs(state.lightbox.scale - fit) < 0.15 ? Math.max(fit * 2, 1.8) : fit;
+  if (Math.abs(target - fit) < 0.01) {
+    resetLightboxToScale(fit);
+  } else {
+    setLightboxZoomAt(target, e.clientX, e.clientY);
+  }
+});
+
+el.lightboxStage.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 && e.pointerType === 'mouse') return;
+  el.lightboxStage.setPointerCapture(e.pointerId);
+  state.lightbox.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  if (state.lightbox.pointers.size === 1) {
+    state.lightbox.dragging = true;
+    state.lightbox.dragStartX = e.clientX;
+    state.lightbox.dragStartY = e.clientY;
+    state.lightbox.startTx = state.lightbox.tx;
+    state.lightbox.startTy = state.lightbox.ty;
+    state.lightbox.lastPinchDist = null;
+    el.lightboxStage.classList.add('dragging');
+  } else if (state.lightbox.pointers.size === 2) {
+    state.lightbox.dragging = false;
+    const pts = [...state.lightbox.pointers.values()];
+    state.lightbox.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  }
+});
+
+el.lightboxStage.addEventListener('pointermove', (e) => {
+  if (!state.lightbox.pointers.has(e.pointerId)) return;
+  state.lightbox.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  if (state.lightbox.pointers.size === 2) {
+    const pts = [...state.lightbox.pointers.values()];
+    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    const midX = (pts[0].x + pts[1].x) / 2;
+    const midY = (pts[0].y + pts[1].y) / 2;
+    if (state.lightbox.lastPinchDist && state.lightbox.lastPinchDist > 0) {
+      const ratio = dist / state.lightbox.lastPinchDist;
+      setLightboxZoomAt(state.lightbox.scale * ratio, midX, midY);
+    }
+    state.lightbox.lastPinchDist = dist;
+  } else if (state.lightbox.dragging) {
+    state.lightbox.tx = state.lightbox.startTx + (e.clientX - state.lightbox.dragStartX);
+    state.lightbox.ty = state.lightbox.startTy + (e.clientY - state.lightbox.dragStartY);
+    applyLightboxTransform();
+  }
+});
+
+function handlePointerEnd(e) {
+  state.lightbox.pointers.delete(e.pointerId);
+  if (state.lightbox.pointers.size < 2) {
+    state.lightbox.lastPinchDist = null;
+  }
+  if (state.lightbox.pointers.size === 0) {
+    state.lightbox.dragging = false;
+    el.lightboxStage.classList.remove('dragging');
+  }
+}
+
+el.lightboxStage.addEventListener('pointerup', handlePointerEnd);
+el.lightboxStage.addEventListener('pointercancel', handlePointerEnd);
+
+window.addEventListener('keydown', (e) => {
+  if (!state.lightbox.open) return;
+  if (e.key === 'Escape') {
+    closeLightbox();
+  } else if (e.key === ' ') {
+    e.preventDefault();
+    setLightboxMode(state.lightbox.mode === 'result' ? 'source' : 'result');
+  } else if (e.key === '+' || e.key === '=') {
+    setLightboxZoomAt(state.lightbox.scale * 1.2);
+  } else if (e.key === '-') {
+    setLightboxZoomAt(state.lightbox.scale / 1.2);
+  } else if (e.key === '0') {
+    resetLightboxToScale(getFitScale());
+  }
 });
 
 // Init

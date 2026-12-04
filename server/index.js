@@ -162,6 +162,8 @@ async function handleApi(req, res, pathname, url) {
       y: box.y,
       width: box.width,
       height: box.height,
+      lineHeight: box.lineHeight || box.height,
+      lineCount: box.lineCount || 1,
       confidence: box.confidence,
       original: box.text,
       translated: translations[index] ?? box.text,

@@ -192,8 +192,27 @@ function splitLeadingBullet(rawText) {
   return { prefix: match[1], body: match[2].trim() };
 }
 
+function isNonTranslatableToken(text) {
+  const t = text.trim();
+  if (!t) return true;
+  if (/^@[a-zA-Z0-9_.-]+$/.test(t)) return true;
+  if (/^https?:\/\/\S+$/i.test(t)) return true;
+  if (/^[\d.,%+\-/:KMBkmb万亿\s]+$/.test(t)) return true;
+  return false;
+}
+
+async function translateGoogleWithRetry(text, sourceLang, targetLang) {
+  try {
+    return await translateViaGoogleGtx(text, sourceLang, targetLang);
+  } catch {
+    await new Promise((r) => setTimeout(r, 180));
+    return translateViaGoogleGtx(text, sourceLang, targetLang);
+  }
+}
+
 /**
- * Batch-translate OCR blocks quickly with context preservation and concurrent fallback.
+ * Translate merged paragraph blocks with Google GTX primary (plus retry) and gentle concurrency
+ * to avoid rate-limit fallback to lower-quality engines.
  */
 export async function translateBlocksFreeOrLocal({
   blocks,
@@ -203,54 +222,49 @@ export async function translateBlocksFreeOrLocal({
   ollamaUrl,
   ollamaModel,
 }) {
-  if (!blocks.length) return [];
+  if (!blocks.length) return { provider: 'none', translations: [] };
 
   const splitItems = blocks.map((b) => splitLeadingBullet(b.text || ''));
-  const cleanLines = splitItems.map((item) => item.body.replace(/\s*\n+\s*/g, ' '));
-
-  // Fast 1-shot batch translation via Google GTX preserves cross-line context and cuts latency ~5-10x
-  if (freeProvider !== 'ollama' && cleanLines.length <= 40) {
-    const joined = cleanLines.join('\n');
-    if (joined.length <= 4000) {
-      try {
-        const res = await translateViaGoogleGtx(joined, sourceLang, targetLang);
-        const outLines = res.translatedText.split('\n');
-        if (outLines.length === cleanLines.length) {
-          return {
-            provider: res.provider,
-            translations: outLines.map((line, i) => `${splitItems[i].prefix}${line.trim() || cleanLines[i]}`),
-          };
-        }
-      } catch {
-        // Fall through to concurrent per-block translation
-      }
-    }
-  }
-
   const results = new Array(blocks.length);
-  const concurrency = freeProvider === 'ollama' ? 2 : 6;
+  const providerCounts = new Map();
+  const concurrency = freeProvider === 'ollama' ? 2 : 3;
   let cursor = 0;
-  let detectedProvider = freeProvider === 'ollama' ? `ollama:${ollamaModel || 'local'}` : 'free-online';
 
   async function worker() {
     while (cursor < blocks.length) {
       const idx = cursor;
       cursor += 1;
       const { prefix, body } = splitItems[idx];
-      if (!body) {
-        results[idx] = '';
+      if (!body || isNonTranslatableToken(body)) {
+        results[idx] = blocks[idx].text;
         continue;
       }
+
       try {
-        const res = await translateFreeOrLocal({
-          text: body,
-          sourceLang,
-          targetLang,
-          freeProvider,
-          ollamaUrl,
-          ollamaModel,
-        });
-        detectedProvider = res.provider;
+        let res;
+        if (freeProvider === 'ollama') {
+          res = await translateViaOllama({
+            text: body,
+            sourceLang,
+            targetLang,
+            ollamaUrl,
+            ollamaModel,
+          });
+        } else {
+          try {
+            res = await translateGoogleWithRetry(body, sourceLang, targetLang);
+          } catch {
+            res = await translateFreeOrLocal({
+              text: body,
+              sourceLang,
+              targetLang,
+              freeProvider,
+              ollamaUrl,
+              ollamaModel,
+            });
+          }
+        }
+        providerCounts.set(res.provider, (providerCounts.get(res.provider) || 0) + 1);
         results[idx] = `${prefix}${res.translatedText}`;
       } catch {
         results[idx] = blocks[idx].text;
@@ -259,5 +273,15 @@ export async function translateBlocksFreeOrLocal({
   }
 
   await Promise.all(Array.from({ length: Math.min(concurrency, blocks.length) }, () => worker()));
-  return { provider: detectedProvider, translations: results };
+
+  let dominantProvider = freeProvider === 'ollama' ? `ollama:${ollamaModel || 'local'}` : 'google-free';
+  let maxCount = 0;
+  for (const [prov, count] of providerCounts.entries()) {
+    if (count > maxCount) {
+      maxCount = count;
+      dominantProvider = prov;
+    }
+  }
+
+  return { provider: dominantProvider, translations: results };
 }
