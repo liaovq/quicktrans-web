@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-A lightweight, zero-npm-dependency local / self-hosted translation web app (`v1.3.0`) featuring an Apple-inspired minimalist UI, built around **zero-config, free, and instant** translation:
+A lightweight, zero-npm-dependency local / self-hosted translation web app (`v1.3.1`) featuring an Apple-inspired minimalist UI, built around **zero-config, free, and instant** translation:
 
 - **Live Demo**: https://www.twenor.com/translate/
 
@@ -56,6 +56,7 @@ location /translate/ {
 
 ## Changelog
 
+- **v1.3.1**: Added version query strings (`?v=1.3.1`) to static assets in `index.html` to bust CDN/browser caches across releases.
 - **v1.3.0**: Switched primary README to English with a [Simplified Chinese doc](./README.zh-CN.md) link, and added a bilingual UI (`English` / `简体中文`) with a Settings language switcher that defaults to following the system language.
 - **v1.2.0**: Added paragraph-level OCR merging for in-place image translation and an interactive full-screen Lightbox zoom viewer.
 - **v1.0.0**: Initial release with instant text translation and cross-platform in-place image translation.
