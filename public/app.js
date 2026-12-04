@@ -3,9 +3,221 @@ const HISTORY_KEY = 'quicktrans_history_v1';
 const THEME_KEY = 'quicktrans_theme_v1';
 
 const DEFAULT_PREFS = {
+  uiLang: 'system', // 'system' | 'en' | 'zh-CN'
   freeProvider: 'auto', // 'auto' | 'browser' | 'ollama'
   ollamaUrl: 'http://localhost:11434',
   ollamaModel: 'qwen2.5:7b',
+};
+
+const I18N = {
+  en: {
+    'app.title': 'QuickTrans · Free Instant Text & Image Translator',
+    'brand.badge': 'Free & Fast',
+    'brand.sub': 'Zero-config · Instant text · In-place image translation',
+    'nav.ariaLabel': 'Mode switcher',
+    'nav.textTab': 'Text',
+    'nav.imageTab': 'Image',
+    'header.history': 'History',
+    'header.historyTitle': 'Recent translation history',
+    'header.themeTitle': 'Toggle light/dark theme',
+    'header.themeAria': 'Toggle theme',
+    'header.settings': 'Settings',
+    'header.settingsTitle': 'Settings & providers',
+    'lang.sourceAria': 'Source language',
+    'lang.auto': 'Auto-detect',
+    'lang.swap': 'Swap languages',
+    'lang.targetAria': 'Target language',
+    'lang.presetsAria': 'Quick language presets',
+    'lang.presetToZh': '→ ZH-CN',
+    'lang.presetZhToEn': 'ZH → EN',
+    'toolbar.instant': 'Instant',
+    'status.ready': 'Ready',
+    'status.translating': 'Translating…',
+    'status.done': 'Done',
+    'status.error': 'Error',
+    'status.ocrTranslating': 'OCR & Translating…',
+    'status.imageDone': 'Image done',
+    'status.imageFailed': 'Image failed',
+    'history.title': 'Recent History (Saved locally in browser)',
+    'history.clear': 'Clear',
+    'history.close': 'Close',
+    'history.empty': 'No translation history yet',
+    'history.fromHistory': 'From history',
+    'text.source': 'Source',
+    'text.charCount': '{n} chars',
+    'text.paste': 'Paste',
+    'text.pasteTitle': 'Paste from clipboard',
+    'text.speak': 'Speak',
+    'text.speakSourceTitle': 'Speak source text',
+    'text.speakTargetTitle': 'Speak translation',
+    'text.clear': 'Clear',
+    'text.sourcePlaceholder':
+      'Type or paste text for instant free translation…\nTip: Press ⌘V / Ctrl+V anywhere to paste a screenshot and switch to Image Translation.',
+    'text.shortcut': 'Shortcut: ⌘ / Ctrl + Enter to translate',
+    'text.translate': 'Translate',
+    'text.target': 'Translation',
+    'text.copy': 'Copy',
+    'text.copied': 'Copied',
+    'text.targetPlaceholder': 'Translation will appear here…',
+    'text.translateFailed': 'Translation failed: {message}',
+    'image.upload': 'Upload / Camera',
+    'image.retranslate': 'Re-translate',
+    'image.showBoxes': 'OCR boxes',
+    'image.viewModeAria': 'View mode',
+    'image.modeSplit': 'Side by side',
+    'image.modeResult': 'Translated only',
+    'image.modeSource': 'Original only',
+    'image.download': 'Download PNG',
+    'image.clear': 'Clear',
+    'image.original': 'Original',
+    'image.dropMeta': 'Drag & drop or ⌘V paste screenshot',
+    'image.emptyTitle': 'Click to choose / take a photo, drag & drop, or ⌘V paste',
+    'image.emptyDesc': 'Supports PNG / JPG / WebP · Auto OCR & in-place text replacement',
+    'image.clickToZoom': 'Click to zoom',
+    'image.previewAlt': 'Original image preview',
+    'image.translated': 'Translated',
+    'image.emptyResult': 'The translated image will render here automatically',
+    'image.readError': 'Failed to read image file',
+    'image.decodeError': 'Failed to decode image',
+    'image.processing': 'Running OCR and rendering translation…',
+    'image.metaDone': 'OCR: {ocr} · {provider} · {count} blocks · {ms} ms',
+    'image.failed': 'Failed: {message}',
+    'blocks.title': 'Bilingual Proofread & Edit',
+    'blocks.hint': 'Edit any translation below to re-render the canvas in real time',
+    'blocks.copyAll': 'Copy all',
+    'blocks.copied': 'Copied',
+    'settings.title': 'Settings',
+    'settings.close': 'Close',
+    'settings.uiLangLabel': 'Interface Language',
+    'settings.uiLangSystem': 'Follow System',
+    'settings.uiLangSystemWithDetected': 'Follow System ({lang})',
+    'settings.uiLangName.en': 'English',
+    'settings.uiLangName.zh-CN': '简体中文',
+    'settings.providerLabel': 'Default Translation Provider',
+    'settings.providerAuto': 'Smart Free (Chrome On-Device AI → Free Online → Local Ollama)',
+    'settings.providerBrowser': 'Browser Translator API Only (Chrome offline)',
+    'settings.providerOllama': 'Local Ollama Only (100% private & offline)',
+    'settings.ollamaUrl': 'Ollama URL (Optional)',
+    'settings.ollamaModel': 'Ollama Model (Optional)',
+    'settings.checkOllama': 'Check Local Ollama',
+    'settings.ollamaChecking': 'Checking…',
+    'settings.ollamaOnlineModels': 'Online · Models: {models}',
+    'settings.ollamaOnlineNoModels': 'Online · No models found',
+    'settings.ollamaNotDetected': 'Local Ollama not detected (11434)',
+    'settings.ollamaCheckFailed': 'Check failed',
+    'settings.save': 'Save',
+    'lightbox.ariaLabel': 'Image zoom viewer',
+    'lightbox.switchAria': 'Toggle original and translated',
+    'lightbox.hint': 'Scroll to zoom · Drag to pan · Space to toggle · Esc to close',
+    'lightbox.closeAria': 'Close viewer',
+    'lightbox.zoomOut': 'Zoom out',
+    'lightbox.zoomIn': 'Zoom in',
+    'lightbox.fit': 'Fit',
+  },
+  'zh-CN': {
+    'app.title': 'QuickTrans · 免费极速文本 & 图片翻译',
+    'brand.badge': '免费极速',
+    'brand.sub': '免配置 · 文本秒译 · 图片原位翻译',
+    'nav.ariaLabel': '功能切换',
+    'nav.textTab': '文本翻译',
+    'nav.imageTab': '图片翻译',
+    'header.history': '历史',
+    'header.historyTitle': '最近翻译记录',
+    'header.themeTitle': '切换浅色/深色主题',
+    'header.themeAria': '切换主题',
+    'header.settings': '设置',
+    'header.settingsTitle': '设置与翻译通道',
+    'lang.sourceAria': '源语言',
+    'lang.auto': '自动检测',
+    'lang.swap': '交换语言',
+    'lang.targetAria': '目标语言',
+    'lang.presetsAria': '快捷语言组合',
+    'lang.presetToZh': '→ 简中',
+    'lang.presetZhToEn': '中 → 英',
+    'toolbar.instant': '即时翻译',
+    'status.ready': '就绪',
+    'status.translating': '翻译中…',
+    'status.done': '完成',
+    'status.error': '出错',
+    'status.ocrTranslating': '识图与翻译中…',
+    'status.imageDone': '图片翻译完成',
+    'status.imageFailed': '图片翻译失败',
+    'history.title': '最近翻译记录（保存在本机浏览器）',
+    'history.clear': '清空记录',
+    'history.close': '收起',
+    'history.empty': '暂无翻译记录',
+    'history.fromHistory': '来自历史记录',
+    'text.source': '原文',
+    'text.charCount': '{n} 字',
+    'text.paste': '粘贴',
+    'text.pasteTitle': '从剪贴板粘贴',
+    'text.speak': '朗读',
+    'text.speakSourceTitle': '朗读原文',
+    'text.speakTargetTitle': '朗读译文',
+    'text.clear': '清空',
+    'text.sourcePlaceholder':
+      '输入或粘贴文本，即时免费翻译…\n小贴士：在任何位置按 ⌘V / Ctrl+V 粘贴截图，会自动跳转到「图片翻译」。',
+    'text.shortcut': '快捷键：⌘ / Ctrl + Enter 立即翻译',
+    'text.translate': '立即翻译',
+    'text.target': '译文',
+    'text.copy': '复制译文',
+    'text.copied': '已复制',
+    'text.targetPlaceholder': '翻译结果将显示在这里…',
+    'text.translateFailed': '翻译失败：{message}',
+    'image.upload': '上传 / 拍照',
+    'image.retranslate': '重新翻译',
+    'image.showBoxes': '识别框',
+    'image.viewModeAria': '视图模式',
+    'image.modeSplit': '双图并排',
+    'image.modeResult': '仅看译图',
+    'image.modeSource': '仅看原图',
+    'image.download': '下载译图',
+    'image.clear': '清除',
+    'image.original': '原图',
+    'image.dropMeta': '支持拖放或 ⌘V 粘贴截图',
+    'image.emptyTitle': '点击选图 / 拍照、拖放，或 ⌘V 粘贴截图',
+    'image.emptyDesc': '支持 PNG / JPG / WebP · 自动识别并原位回填译文',
+    'image.clickToZoom': '点击放大',
+    'image.previewAlt': '原图预览',
+    'image.translated': '译图',
+    'image.emptyResult': '上传或粘贴图片后，译图将自动渲染在这里',
+    'image.readError': '无法读取图片文件',
+    'image.decodeError': '图片解码失败',
+    'image.processing': '正在识别并原位回填…',
+    'image.metaDone': 'OCR: {ocr} · {provider} · {count} 处 · {ms} ms',
+    'image.failed': '失败：{message}',
+    'blocks.title': '双语校对与微调',
+    'blocks.hint': '修改任意译文，上方译图 Canvas 会实时重绘',
+    'blocks.copyAll': '复制全部双语',
+    'blocks.copied': '已复制',
+    'settings.title': '设置',
+    'settings.close': '关闭',
+    'settings.uiLangLabel': '界面语言',
+    'settings.uiLangSystem': '跟随系统',
+    'settings.uiLangSystemWithDetected': '跟随系统（{lang}）',
+    'settings.uiLangName.en': 'English',
+    'settings.uiLangName.zh-CN': '简体中文',
+    'settings.providerLabel': '默认翻译通道',
+    'settings.providerAuto': '智能免费（Chrome 端侧 AI → 免费极速在线 → 本地 Ollama）',
+    'settings.providerBrowser': '仅浏览器端侧 Translator API（Chrome 离线零流量）',
+    'settings.providerOllama': '仅本地 Ollama（完全离线私有）',
+    'settings.ollamaUrl': 'Ollama 地址（可选）',
+    'settings.ollamaModel': 'Ollama 模型（可选）',
+    'settings.checkOllama': '检测本地 Ollama',
+    'settings.ollamaChecking': '检测中…',
+    'settings.ollamaOnlineModels': '在线 · 模型: {models}',
+    'settings.ollamaOnlineNoModels': '在线 · 暂未发现模型',
+    'settings.ollamaNotDetected': '未检测到本地 Ollama (11434)',
+    'settings.ollamaCheckFailed': '检测失败',
+    'settings.save': '保存',
+    'lightbox.ariaLabel': '图片放大查看',
+    'lightbox.switchAria': '原图与译图切换',
+    'lightbox.hint': '滚轮缩放局部 · 拖拽平移 · 空格切换原/译图 · Esc 退出',
+    'lightbox.closeAria': '关闭放大查看',
+    'lightbox.zoomOut': '缩小',
+    'lightbox.zoomIn': '放大',
+    'lightbox.fit': '适应屏幕',
+  },
 };
 
 const TTS_LANG_MAP = {
@@ -44,6 +256,10 @@ const state = {
   history: loadHistory(),
   activeTab: 'text',
   imageViewMode: 'split',
+  statusKey: 'status.ready',
+  statusTone: '',
+  textMetaFromHistory: false,
+  lastImageMeta: null,
   imageDataUrl: null,
   imageElement: null,
   blocks: [],
@@ -122,6 +338,7 @@ const el = {
   // Settings modal
   settingsModal: document.getElementById('settings-modal'),
   btnCloseSettings: document.getElementById('btn-close-settings'),
+  selectUiLang: document.getElementById('select-ui-lang'),
   selectFreeProvider: document.getElementById('select-free-provider'),
   inputOllamaUrl: document.getElementById('input-ollama-url'),
   inputOllamaModel: document.getElementById('input-ollama-model'),
@@ -143,9 +360,107 @@ const el = {
   lbZoomActual: document.getElementById('lb-zoom-actual'),
 };
 
-function setStatus(text, tone = '') {
-  el.statusBadge.textContent = text;
-  el.statusBadge.className = `status-badge${tone ? ` ${tone}` : ''}`;
+function detectSystemUiLang() {
+  const langs = Array.isArray(navigator.languages) && navigator.languages.length
+    ? navigator.languages
+    : [navigator.language || 'en'];
+  for (const lang of langs) {
+    if (typeof lang !== 'string') continue;
+    const lower = lang.toLowerCase();
+    if (lower.startsWith('zh')) return 'zh-CN';
+    if (lower.startsWith('en')) return 'en';
+  }
+  return 'en';
+}
+
+function getActiveUiLang() {
+  const pref = state.prefs.uiLang;
+  if (pref === 'zh-CN' || pref === 'en') return pref;
+  return detectSystemUiLang();
+}
+
+function t(key, vars = {}) {
+  const lang = getActiveUiLang();
+  const dict = I18N[lang] || I18N.en;
+  let str = dict[key] ?? I18N.en[key] ?? key;
+  for (const [k, v] of Object.entries(vars)) {
+    str = str.replaceAll(`{${k}}`, String(v));
+  }
+  return str;
+}
+
+function renderStatus() {
+  el.statusBadge.textContent = t(state.statusKey);
+  el.statusBadge.className = `status-badge${state.statusTone ? ` ${state.statusTone}` : ''}`;
+}
+
+function setStatus(key, tone = '') {
+  state.statusKey = key;
+  state.statusTone = tone;
+  renderStatus();
+}
+
+function updateCharCount() {
+  el.charCount.textContent = t('text.charCount', { n: el.sourceText.value.length });
+}
+
+function renderImageProviderMeta() {
+  const meta = state.lastImageMeta;
+  if (!meta) {
+    el.imageProviderMeta.textContent = '';
+    return;
+  }
+  if (meta.type === 'loading') {
+    el.imageProviderMeta.textContent = t('image.processing');
+  } else if (meta.type === 'done') {
+    el.imageProviderMeta.textContent = t('image.metaDone', {
+      ocr: meta.ocrEngine,
+      provider: meta.translationProvider,
+      count: meta.count,
+      ms: meta.elapsed,
+    });
+  } else if (meta.type === 'error') {
+    el.imageProviderMeta.textContent = t('image.failed', { message: meta.message });
+  }
+}
+
+function updateSystemLangOptionLabel() {
+  const opt = el.selectUiLang?.querySelector('option[value="system"]');
+  if (!opt) return;
+  const detected = detectSystemUiLang();
+  const detectedName = t(`settings.uiLangName.${detected}`);
+  opt.textContent = t('settings.uiLangSystemWithDetected', { lang: detectedName });
+}
+
+function applyUiLanguage() {
+  const activeLang = getActiveUiLang();
+  document.documentElement.lang = activeLang;
+  document.title = t('app.title');
+
+  document.querySelectorAll('[data-i18n]').forEach((node) => {
+    node.textContent = t(node.dataset.i18n);
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach((node) => {
+    node.placeholder = t(node.dataset.i18nPlaceholder);
+  });
+  document.querySelectorAll('[data-i18n-title]').forEach((node) => {
+    node.title = t(node.dataset.i18nTitle);
+  });
+  document.querySelectorAll('[data-i18n-aria]').forEach((node) => {
+    node.setAttribute('aria-label', t(node.dataset.i18nAria));
+  });
+  document.querySelectorAll('[data-i18n-alt]').forEach((node) => {
+    node.alt = t(node.dataset.i18nAlt);
+  });
+
+  updateSystemLangOptionLabel();
+  updateCharCount();
+  renderStatus();
+  renderHistory();
+  renderImageProviderMeta();
+  if (state.textMetaFromHistory) {
+    el.textProviderMeta.textContent = t('history.fromHistory');
+  }
 }
 
 function applyTheme(theme) {
@@ -214,7 +529,7 @@ function renderHistory() {
     const empty = document.createElement('div');
     empty.className = 'muted-meta';
     empty.style.padding = '14px 16px';
-    empty.textContent = '暂无翻译记录';
+    empty.textContent = t('history.empty');
     el.historyList.appendChild(empty);
     return;
   }
@@ -246,9 +561,10 @@ function renderHistory() {
       el.sourceLang.value = item.sourceLang || 'auto';
       el.targetLang.value = item.targetLang || 'zh-CN';
       el.sourceText.value = item.source;
-      el.charCount.textContent = `${item.source.length} 字`;
+      updateCharCount();
       el.targetText.textContent = item.translated;
-      el.textProviderMeta.textContent = '来自历史记录';
+      state.textMetaFromHistory = true;
+      el.textProviderMeta.textContent = t('history.fromHistory');
       el.historyDrawer.classList.add('hidden');
     });
     el.historyList.appendChild(row);
@@ -298,9 +614,10 @@ async function runTextTranslation(saveToHistory = true) {
   clearTimeout(state.textDebounceTimer);
   const text = el.sourceText.value;
   if (!text.trim()) {
-    el.targetText.innerHTML = '<span class="placeholder-text">翻译结果将显示在这里…</span>';
+    el.targetText.innerHTML = `<span class="placeholder-text" data-i18n="text.targetPlaceholder">${t('text.targetPlaceholder')}</span>`;
+    state.textMetaFromHistory = false;
     el.textProviderMeta.textContent = '';
-    setStatus('就绪');
+    setStatus('status.ready');
     return;
   }
 
@@ -312,7 +629,7 @@ async function runTextTranslation(saveToHistory = true) {
   const sourceLang = el.sourceLang.value;
   const targetLang = el.targetLang.value;
   const started = performance.now();
-  setStatus('翻译中…', 'loading');
+  setStatus('status.translating', 'loading');
 
   try {
     let result;
@@ -348,21 +665,23 @@ async function runTextTranslation(saveToHistory = true) {
 
     const elapsed = Math.round(performance.now() - started);
     el.targetText.textContent = result.translatedText;
+    state.textMetaFromHistory = false;
     el.textProviderMeta.textContent = `${result.provider} · ${elapsed} ms`;
-    setStatus('完成', 'success');
+    setStatus('status.done', 'success');
 
     if (saveToHistory) {
       pushHistory(text, result.translatedText, sourceLang, targetLang);
     }
   } catch (err) {
     if (err.name === 'AbortError') return;
-    el.targetText.textContent = `翻译失败：${err.message}`;
-    setStatus('出错', 'error');
+    state.textMetaFromHistory = false;
+    el.targetText.textContent = t('text.translateFailed', { message: err.message });
+    setStatus('status.error', 'error');
   }
 }
 
 function scheduleTextTranslation() {
-  el.charCount.textContent = `${el.sourceText.value.length} 字`;
+  updateCharCount();
   if (!el.chkAutoTranslate.checked) return;
   clearTimeout(state.textDebounceTimer);
   state.textDebounceTimer = setTimeout(() => runTextTranslation(false), 360);
@@ -683,7 +1002,7 @@ async function processImageFile(fileOrDataUrl) {
     dataUrl = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(new Error('无法读取图片文件'));
+      reader.onerror = () => reject(new Error(t('image.readError')));
       reader.readAsDataURL(fileOrDataUrl);
     });
   }
@@ -692,7 +1011,7 @@ async function processImageFile(fileOrDataUrl) {
   const img = new Image();
   await new Promise((resolve, reject) => {
     img.onload = resolve;
-    img.onerror = () => reject(new Error('图片解码失败'));
+    img.onerror = () => reject(new Error(t('image.decodeError')));
     img.src = dataUrl;
   });
   state.imageElement = img;
@@ -713,8 +1032,9 @@ async function processImageFile(fileOrDataUrl) {
 
 async function translateCurrentImage() {
   if (!state.imageDataUrl) return;
-  setStatus('识图与翻译中…', 'loading');
-  el.imageProviderMeta.textContent = '正在识别并原位回填…';
+  setStatus('status.ocrTranslating', 'loading');
+  state.lastImageMeta = { type: 'loading' };
+  renderImageProviderMeta();
 
   try {
     const started = performance.now();
@@ -744,12 +1064,19 @@ async function translateCurrentImage() {
     renderTranslatedCanvas();
     renderBlocksList();
 
-    el.imageProviderMeta.textContent =
-      `OCR: ${data.ocrEngine} · ${data.translationProvider} · ${state.blocks.length} 处 · ${elapsed} ms`;
-    setStatus('图片翻译完成', 'success');
+    state.lastImageMeta = {
+      type: 'done',
+      ocrEngine: data.ocrEngine,
+      translationProvider: data.translationProvider,
+      count: state.blocks.length,
+      elapsed,
+    };
+    renderImageProviderMeta();
+    setStatus('status.imageDone', 'success');
   } catch (err) {
-    el.imageProviderMeta.textContent = `失败：${err.message}`;
-    setStatus('图片翻译失败', 'error');
+    state.lastImageMeta = { type: 'error', message: err.message };
+    renderImageProviderMeta();
+    setStatus('status.imageFailed', 'error');
   }
 }
 
@@ -757,6 +1084,7 @@ function clearImageWorkspace() {
   state.imageDataUrl = null;
   state.imageElement = null;
   state.blocks = [];
+  state.lastImageMeta = null;
   el.sourcePreviewImg.src = '';
   el.emptyImageHint.classList.remove('hidden');
   el.sourceCanvasWrap.classList.add('hidden');
@@ -764,17 +1092,19 @@ function clearImageWorkspace() {
   el.resultCanvasWrap.classList.add('hidden');
   el.blocksPanel.classList.add('hidden');
   el.blocksList.innerHTML = '';
-  el.imageProviderMeta.textContent = '';
+  renderImageProviderMeta();
   el.btnRetranslateImage.disabled = true;
   el.btnDownloadImage.disabled = true;
   el.btnClearImage.disabled = true;
   el.imageFileInput.value = '';
   setImageViewMode('split');
-  setStatus('就绪');
+  setStatus('status.ready');
 }
 
-// ---------- Channel Preferences Modal ----------
+// ---------- Settings & Channel Preferences Modal ----------
 function openSettings() {
+  updateSystemLangOptionLabel();
+  el.selectUiLang.value = state.prefs.uiLang || 'system';
   el.selectFreeProvider.value = state.prefs.freeProvider;
   el.inputOllamaUrl.value = state.prefs.ollamaUrl;
   el.inputOllamaModel.value = state.prefs.ollamaModel;
@@ -843,7 +1173,7 @@ el.sourceText.addEventListener('keydown', (e) => {
 el.btnTranslateText.addEventListener('click', () => runTextTranslation(true));
 el.btnClearText.addEventListener('click', () => {
   el.sourceText.value = '';
-  el.charCount.textContent = '0 字';
+  updateCharCount();
   runTextTranslation(false);
 });
 
@@ -852,7 +1182,7 @@ el.btnPasteText.addEventListener('click', async () => {
     const clip = await navigator.clipboard.readText();
     if (clip) {
       el.sourceText.value = clip;
-      el.charCount.textContent = `${clip.length} 字`;
+      updateCharCount();
       runTextTranslation(true);
     }
   } catch {
@@ -874,9 +1204,8 @@ el.btnCopyText.addEventListener('click', async () => {
   const txt = el.targetText.textContent;
   if (!txt || el.targetText.querySelector('.placeholder-text')) return;
   await navigator.clipboard.writeText(txt);
-  const old = el.btnCopyText.textContent;
-  el.btnCopyText.textContent = '已复制';
-  setTimeout(() => { el.btnCopyText.textContent = old; }, 1200);
+  el.btnCopyText.textContent = t('text.copied');
+  setTimeout(() => { el.btnCopyText.textContent = t('text.copy'); }, 1200);
 });
 
 // Image view modes
@@ -937,9 +1266,8 @@ el.btnCopyAllBlocks.addEventListener('click', async () => {
   if (!state.blocks.length) return;
   const text = state.blocks.map((b) => `${b.original}\n→ ${b.translated}`).join('\n\n');
   await navigator.clipboard.writeText(text);
-  const old = el.btnCopyAllBlocks.textContent;
-  el.btnCopyAllBlocks.textContent = '已复制';
-  setTimeout(() => { el.btnCopyAllBlocks.textContent = old; }, 1200);
+  el.btnCopyAllBlocks.textContent = t('blocks.copied');
+  setTimeout(() => { el.btnCopyAllBlocks.textContent = t('blocks.copyAll'); }, 1200);
 });
 
 // Settings modal
@@ -951,30 +1279,32 @@ el.settingsModal.addEventListener('click', (e) => {
 
 el.btnCheckOllama.addEventListener('click', async () => {
   const url = encodeURIComponent(el.inputOllamaUrl.value.trim() || 'http://localhost:11434');
-  el.ollamaStatusText.textContent = '检测中…';
+  el.ollamaStatusText.textContent = t('settings.ollamaChecking');
   try {
     const res = await fetch(`./api/ollama-status?url=${url}`);
     const data = await res.json();
     if (data.available) {
       el.ollamaStatusText.textContent = data.models.length
-        ? `在线 · 模型: ${data.models.slice(0, 4).join(', ')}`
-        : '在线 · 暂未发现模型';
+        ? t('settings.ollamaOnlineModels', { models: data.models.slice(0, 4).join(', ') })
+        : t('settings.ollamaOnlineNoModels');
       if (data.models.length && !el.inputOllamaModel.value.trim()) {
         el.inputOllamaModel.value = data.models[0];
       }
     } else {
-      el.ollamaStatusText.textContent = '未检测到本地 Ollama (11434)';
+      el.ollamaStatusText.textContent = t('settings.ollamaNotDetected');
     }
   } catch {
-    el.ollamaStatusText.textContent = '检测失败';
+    el.ollamaStatusText.textContent = t('settings.ollamaCheckFailed');
   }
 });
 
 el.btnSaveSettings.addEventListener('click', () => {
+  state.prefs.uiLang = el.selectUiLang.value || 'system';
   state.prefs.freeProvider = el.selectFreeProvider.value;
   state.prefs.ollamaUrl = el.inputOllamaUrl.value.trim() || 'http://localhost:11434';
   state.prefs.ollamaModel = el.inputOllamaModel.value.trim() || 'qwen2.5:7b';
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.prefs));
+  applyUiLanguage();
   closeSettings();
 });
 
@@ -1162,6 +1492,12 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+window.addEventListener('languagechange', () => {
+  if (state.prefs.uiLang === 'system') {
+    applyUiLanguage();
+  }
+});
+
 // Init
 initTheme();
-renderHistory();
+applyUiLanguage();

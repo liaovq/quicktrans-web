@@ -1,6 +1,6 @@
 {
   "name": "quicktrans-web",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Lightweight, zero-dependency web app for fast free text translation and cross-platform in-place image translation",
   "type": "module",
   "scripts": {

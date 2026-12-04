@@ -1,39 +1,41 @@
-# QuickTrans · 免费极速文本 & 图片原位翻译
+# QuickTrans · Free Instant Text & In-Place Image Translator
 
-轻量、零 npm 依赖的本地 / 自托管翻译 Web App（v1.2.0），采用 Apple 极简视觉风格，主打**免配置、免费、极速**：
+English | [简体中文](./README.zh-CN.md)
 
-- **线上体验**：https://www.twenor.com/translate/
+A lightweight, zero-npm-dependency local / self-hosted translation web app (`v1.3.0`) featuring an Apple-inspired minimalist UI, built around **zero-config, free, and instant** translation:
 
-## 核心特性
+- **Live Demo**: https://www.twenor.com/translate/
 
-- **文本极速翻译**：优先使用浏览器端侧 Translator API（Chrome 支持时），自动衔接免费极速在线翻译（Google GTX / MyMemory）或可选本地 Ollama；支持即时翻译、语音朗读（TTS）与本地最近 15 条历史记录。
-- **图片原位翻译**：支持上传、手机拍照、拖放与 `⌘V` / `Ctrl+V` 剪贴板粘贴截图；跨平台本地 OCR 自动把多行折行合并为完整语义段落后整段翻译，再于浏览器 Canvas 上采样背景/高纯度文字颜色，以统一字号和自动换行原位回填译文，支持双语逐段微调实时重绘与 PNG 下载。
-- **全屏放大查看器（Lightbox）**：点击原图或译图即可放大查看，支持以鼠标指针为中心的滚轮局部缩放（`25%` – `800%`）、左键拖拽平移、手机端双指捏合缩放，以及在当前放大局部位置一键切换（或按 `Space`）实时对比原图与译图。
-- **跨平台支持**：
-  - **服务端 OCR 自动路由**：macOS（原生 Apple Vision）→ Windows（原生 `Windows.Media.Ocr`）→ Linux / Docker（RapidOCR ONNX）→ Tesseract 兜底。
-  - **客户端全端访问**：桌面浏览器、Windows、iPhone Safari、Android Chrome 均可直接使用，支持浅色 / 深色主题与 PWA 添加到主屏幕。
-- **子路径部署友好**：全部静态资源与 API 均采用相对路径（`./`），可直接部署在域名子路径（如 `https://example.com/translate/`）。
+## Key Features
 
-## 本地运行
+- **Instant Text Translation**: Prioritizes the browser's on-device Translator API (when supported by Chrome), seamlessly falling back to free online translation (Google GTX / MyMemory) or optional local Ollama. Supports real-time typing translation, Text-to-Speech (TTS), and local history for the last 15 translations.
+- **In-Place Image Translation**: Supports file upload, mobile camera capture, drag-and-drop, and `⌘V` / `Ctrl+V` clipboard screenshot pasting. Cross-platform local OCR merges multi-line text into semantic paragraphs for full-context translation, samples background and high-contrast text colors on an HTML5 Canvas, and renders wrapped translations back in place with uniform font sizing, live bilingual side-by-side editing, and PNG export.
+- **Full-Screen Lightbox Viewer**: Click either the original or translated image to inspect in full screen, supporting cursor-centered wheel zoom (`25%` – `800%`), left-drag panning, mobile pinch-to-zoom, and instant toggling (`Space` or top toggle) between original and translated views at the exact zoomed position.
+- **Cross-Platform & Bilingual UI**:
+  - **Automatic Server-Side OCR Routing**: macOS (native Apple Vision) → Windows (native `Windows.Media.Ocr`) → Linux / Docker (RapidOCR ONNX) → Tesseract fallback.
+  - **Works Everywhere**: Runs on desktop browsers, Windows, iPhone Safari, and Android Chrome, with light/dark theme, PWA home-screen support, and English / Simplified Chinese UI (follows system language by default, switchable in Settings).
+- **Subpath Deployment Friendly**: All static assets and API endpoints use relative paths (`./`), making it ready to host under a domain subpath (e.g., `https://example.com/translate/`).
+
+## Run Locally
 
 ```bash
-# 仅本机访问 (http://127.0.0.1:3456)
+# Localhost only (http://127.0.0.1:3456)
 npm start
 
-# 局域网访问（供同一 Wi-Fi 下的 iPhone / Android / Windows 访问）
+# LAN access (for iPhone / Android / Windows on the same Wi-Fi)
 npm run start:lan
 ```
 
-## Docker 部署（Linux 服务器推荐）
+## Docker Deployment (Recommended for Linux Servers)
 
-默认 `docker-compose.yml` 将端口严格绑定在宿主机的 `127.0.0.1` 回环地址（不直接暴露公网端口），建议配合 Nginx / Caddy 反向代理提供 HTTPS 访问：
+By default, `docker-compose.yml` binds strictly to `127.0.0.1` on the host (never exposing the port publicly). Pair it with Nginx or Caddy as a reverse proxy for HTTPS:
 
 ```bash
-# 如需自定义宿主机监听端口，可先创建 .env（例如 HOST_PORT=18100）
+# Optionally create a .env file to customize the host port (e.g., HOST_PORT=18100)
 docker compose up -d --build
 ```
 
-## Nginx 子路径反向代理示例（如 `/translate/`）
+## Nginx Subpath Reverse Proxy Example (e.g., `/translate/`)
 
 ```nginx
 location = /translate {
@@ -51,3 +53,9 @@ location /translate/ {
     client_max_body_size 20m;
 }
 ```
+
+## Changelog
+
+- **v1.3.0**: Switched primary README to English with a [Simplified Chinese doc](./README.zh-CN.md) link, and added a bilingual UI (`English` / `简体中文`) with a Settings language switcher that defaults to following the system language.
+- **v1.2.0**: Added paragraph-level OCR merging for in-place image translation and an interactive full-screen Lightbox zoom viewer.
+- **v1.0.0**: Initial release with instant text translation and cross-platform in-place image translation.

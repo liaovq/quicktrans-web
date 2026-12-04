@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="QuickTrans" />
-  <title>QuickTrans · 免费极速文本 &amp; 图片翻译</title>
+  <title>QuickTrans · Free Instant Text &amp; Image Translator</title>
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -22,35 +22,35 @@
         <div class="brand-meta">
           <div class="brand-row">
             <h1 class="brand-title">QuickTrans</h1>
-            <span class="free-badge">免费极速</span>
+            <span class="free-badge" data-i18n="brand.badge">Free &amp; Fast</span>
           </div>
-          <p class="brand-sub">免配置 · 文本秒译 · 图片原位翻译</p>
+          <p class="brand-sub" data-i18n="brand.sub">Zero-config · Instant text · In-place image translation</p>
         </div>
       </div>
 
-      <nav class="tab-switcher" role="tablist" aria-label="功能切换">
+      <nav class="tab-switcher" role="tablist" aria-label="Mode switcher" data-i18n-aria="nav.ariaLabel">
         <button id="tab-text" class="tab-btn active" role="tab" aria-selected="true">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
-          <span>文本翻译</span>
+          <span data-i18n="nav.textTab">Text</span>
         </button>
         <button id="tab-image" class="tab-btn" role="tab" aria-selected="false">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
-          <span>图片翻译</span>
+          <span data-i18n="nav.imageTab">Image</span>
         </button>
       </nav>
 
       <div class="header-actions">
-        <button id="btn-history" class="icon-btn" title="最近翻译记录" aria-label="最近翻译记录">
+        <button id="btn-history" class="icon-btn" title="Recent translation history" aria-label="Recent translation history" data-i18n-title="header.historyTitle" data-i18n-aria="header.historyTitle">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-          <span class="hide-sm">历史</span>
+          <span class="hide-sm" data-i18n="header.history">History</span>
         </button>
-        <button id="btn-theme" class="icon-btn" title="切换浅色/深色主题" aria-label="切换主题">
+        <button id="btn-theme" class="icon-btn" title="Toggle light/dark theme" aria-label="Toggle theme" data-i18n-title="header.themeTitle" data-i18n-aria="header.themeAria">
           <svg id="icon-sun" class="hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
           <svg id="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <button id="btn-settings" class="icon-btn" title="本地引擎偏好" aria-label="引擎偏好">
+        <button id="btn-settings" class="icon-btn" title="Settings &amp; providers" aria-label="Settings" data-i18n-title="header.settingsTitle" data-i18n-aria="header.settings">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span class="hide-sm">通道</span>
+          <span class="hide-sm" data-i18n="header.settings">Settings</span>
         </button>
       </div>
     </div>
@@ -61,8 +61,8 @@
     <!-- Language & Quick Presets Bar -->
     <section class="lang-toolbar">
       <div class="lang-pair">
-        <select id="source-lang" class="select-clean" aria-label="源语言">
-          <option value="auto">自动检测</option>
+        <select id="source-lang" class="select-clean" aria-label="Source language" data-i18n-aria="lang.sourceAria">
+          <option value="auto" data-i18n="lang.auto">Auto-detect</option>
           <option value="en">English</option>
           <option value="zh-CN">简体中文</option>
           <option value="zh-TW">繁體中文</option>
@@ -74,11 +74,11 @@
           <option value="ru">Русский</option>
         </select>
 
-        <button id="btn-swap-lang" class="swap-btn" title="交换语言" aria-label="交换语言">
+        <button id="btn-swap-lang" class="swap-btn" title="Swap languages" aria-label="Swap languages" data-i18n-title="lang.swap" data-i18n-aria="lang.swap">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
         </button>
 
-        <select id="target-lang" class="select-clean" aria-label="目标语言">
+        <select id="target-lang" class="select-clean" aria-label="Target language" data-i18n-aria="lang.targetAria">
           <option value="zh-CN" selected>简体中文</option>
           <option value="en">English</option>
           <option value="zh-TW">繁體中文</option>
@@ -91,29 +91,29 @@
         </select>
       </div>
 
-      <div class="preset-chips" aria-label="快捷语言组合">
-        <button class="chip-btn" data-src="auto" data-tgt="zh-CN">→ 简中</button>
+      <div class="preset-chips" aria-label="Quick language presets" data-i18n-aria="lang.presetsAria">
+        <button class="chip-btn" data-src="auto" data-tgt="zh-CN" data-i18n="lang.presetToZh">→ ZH-CN</button>
         <button class="chip-btn" data-src="auto" data-tgt="en">→ English</button>
         <button class="chip-btn" data-src="auto" data-tgt="ja">→ 日本語</button>
-        <button class="chip-btn" data-src="zh-CN" data-tgt="en">中 → 英</button>
+        <button class="chip-btn" data-src="zh-CN" data-tgt="en" data-i18n="lang.presetZhToEn">ZH → EN</button>
       </div>
 
       <div class="toolbar-right">
         <label class="toggle-inline" id="auto-translate-wrap">
           <input type="checkbox" id="chk-auto-translate" checked />
-          <span>即时翻译</span>
+          <span data-i18n="toolbar.instant">Instant</span>
         </label>
-        <span id="status-badge" class="status-badge">就绪</span>
+        <span id="status-badge" class="status-badge">Ready</span>
       </div>
     </section>
 
     <!-- Collapsible History Drawer -->
     <section id="history-drawer" class="card history-card hidden">
       <div class="card-head">
-        <span class="card-label">最近翻译记录（保存在本机浏览器）</span>
+        <span class="card-label" data-i18n="history.title">Recent History (Saved locally in browser)</span>
         <div class="card-actions">
-          <button id="btn-clear-history" class="ghost-btn">清空记录</button>
-          <button id="btn-close-history" class="ghost-btn">收起</button>
+          <button id="btn-clear-history" class="ghost-btn" data-i18n="history.clear">Clear</button>
+          <button id="btn-close-history" class="ghost-btn" data-i18n="history.close">Close</button>
         </div>
       </div>
       <div id="history-list" class="history-list"></div>
@@ -123,37 +123,38 @@
     <main id="view-text" class="panel-grid">
       <div class="card editor-card">
         <div class="card-head">
-          <span class="card-label">原文</span>
+          <span class="card-label" data-i18n="text.source">Source</span>
           <div class="card-actions">
-            <span id="char-count" class="muted-meta">0 字</span>
-            <button id="btn-paste-text" class="ghost-btn" title="从剪贴板粘贴">粘贴</button>
-            <button id="btn-speak-source" class="ghost-btn" title="朗读原文">朗读</button>
-            <button id="btn-clear-text" class="ghost-btn">清空</button>
+            <span id="char-count" class="muted-meta">0 chars</span>
+            <button id="btn-paste-text" class="ghost-btn" title="Paste from clipboard" data-i18n="text.paste" data-i18n-title="text.pasteTitle">Paste</button>
+            <button id="btn-speak-source" class="ghost-btn" title="Speak source text" data-i18n="text.speak" data-i18n-title="text.speakSourceTitle">Speak</button>
+            <button id="btn-clear-text" class="ghost-btn" data-i18n="text.clear">Clear</button>
           </div>
         </div>
         <textarea
           id="source-text"
           class="text-area"
-          placeholder="输入或粘贴文本，即时免费翻译…&#10;小贴士：在任何位置按 ⌘V / Ctrl+V 粘贴截图，会自动跳转到「图片翻译」。"
+          placeholder="Type or paste text for instant free translation…&#10;Tip: Press ⌘V / Ctrl+V anywhere to paste a screenshot and switch to Image Translation."
+          data-i18n-placeholder="text.sourcePlaceholder"
           spellcheck="false"
         ></textarea>
         <div class="card-foot">
-          <span class="muted-meta">快捷键：⌘ / Ctrl + Enter 立即翻译</span>
-          <button id="btn-translate-text" class="primary-btn">立即翻译</button>
+          <span class="muted-meta" data-i18n="text.shortcut">Shortcut: ⌘ / Ctrl + Enter to translate</span>
+          <button id="btn-translate-text" class="primary-btn" data-i18n="text.translate">Translate</button>
         </div>
       </div>
 
       <div class="card editor-card output-card">
         <div class="card-head">
-          <span class="card-label">译文</span>
+          <span class="card-label" data-i18n="text.target">Translation</span>
           <div class="card-actions">
             <span id="text-provider-meta" class="muted-meta"></span>
-            <button id="btn-speak-target" class="ghost-btn" title="朗读译文">朗读</button>
-            <button id="btn-copy-text" class="primary-soft-btn">复制译文</button>
+            <button id="btn-speak-target" class="ghost-btn" title="Speak translation" data-i18n="text.speak" data-i18n-title="text.speakTargetTitle">Speak</button>
+            <button id="btn-copy-text" class="primary-soft-btn" data-i18n="text.copy">Copy</button>
           </div>
         </div>
         <div id="target-text" class="text-output" aria-live="polite">
-          <span class="placeholder-text">翻译结果将显示在这里…</span>
+          <span class="placeholder-text" data-i18n="text.targetPlaceholder">Translation will appear here…</span>
         </div>
       </div>
     </main>
@@ -164,24 +165,24 @@
         <div class="image-action-left">
           <label for="image-file-input" class="primary-btn file-label">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            <span>上传 / 拍照</span>
+            <span data-i18n="image.upload">Upload / Camera</span>
           </label>
           <input id="image-file-input" type="file" accept="image/*" hidden />
-          <button id="btn-retranslate-image" class="ghost-btn" disabled>重新翻译</button>
+          <button id="btn-retranslate-image" class="ghost-btn" disabled data-i18n="image.retranslate">Re-translate</button>
           <label class="toggle-inline compact">
             <input type="checkbox" id="chk-show-boxes" />
-            <span>识别框</span>
+            <span data-i18n="image.showBoxes">OCR boxes</span>
           </label>
         </div>
 
         <div class="image-action-right">
-          <div class="view-mode-group" role="group" aria-label="视图模式">
-            <button class="view-mode-btn active" data-mode="split">双图并排</button>
-            <button class="view-mode-btn" data-mode="result">仅看译图</button>
-            <button class="view-mode-btn" data-mode="source">仅看原图</button>
+          <div class="view-mode-group" role="group" aria-label="View mode" data-i18n-aria="image.viewModeAria">
+            <button class="view-mode-btn active" data-mode="split" data-i18n="image.modeSplit">Side by side</button>
+            <button class="view-mode-btn" data-mode="result" data-i18n="image.modeResult">Translated only</button>
+            <button class="view-mode-btn" data-mode="source" data-i18n="image.modeSource">Original only</button>
           </div>
-          <button id="btn-download-image" class="primary-soft-btn" disabled>下载译图</button>
-          <button id="btn-clear-image" class="ghost-btn" disabled>清除</button>
+          <button id="btn-download-image" class="primary-soft-btn" disabled data-i18n="image.download">Download PNG</button>
+          <button id="btn-clear-image" class="ghost-btn" disabled data-i18n="image.clear">Clear</button>
         </div>
       </div>
 
@@ -189,8 +190,8 @@
         <!-- Left: Original Image -->
         <div id="card-source-image" class="card image-card">
           <div class="card-head">
-            <span class="card-label">原图</span>
-            <span class="muted-meta">支持拖放或 ⌘V 粘贴截图</span>
+            <span class="card-label" data-i18n="image.original">Original</span>
+            <span class="muted-meta" data-i18n="image.dropMeta">Drag &amp; drop or ⌘V paste screenshot</span>
           </div>
 
           <div id="drop-zone" class="image-stage drop-zone" tabindex="0">
@@ -198,13 +199,13 @@
               <div class="upload-badge">
                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
               </div>
-              <p class="empty-title">点击选图 / 拍照、拖放，或 ⌘V 粘贴截图</p>
-              <p class="empty-desc">支持 PNG / JPG / WebP · 自动识别并原位回填译文</p>
+              <p class="empty-title" data-i18n="image.emptyTitle">Click to choose / take a photo, drag &amp; drop, or ⌘V paste</p>
+              <p class="empty-desc" data-i18n="image.emptyDesc">Supports PNG / JPG / WebP · Auto OCR &amp; in-place text replacement</p>
             </div>
-            <div id="source-canvas-wrap" class="canvas-wrap zoomable hidden" title="点击放大查看">
-              <img id="source-preview-img" alt="原图预览" />
+            <div id="source-canvas-wrap" class="canvas-wrap zoomable hidden" title="Click to zoom" data-i18n-title="image.clickToZoom">
+              <img id="source-preview-img" alt="Original image preview" data-i18n-alt="image.previewAlt" />
               <canvas id="overlay-boxes-canvas" class="overlay-canvas"></canvas>
-              <span class="zoom-hint-pill">点击放大</span>
+              <span class="zoom-hint-pill" data-i18n="image.clickToZoom">Click to zoom</span>
             </div>
           </div>
         </div>
@@ -212,17 +213,17 @@
         <!-- Right: Translated Image -->
         <div id="card-result-image" class="card image-card">
           <div class="card-head">
-            <span class="card-label">译图</span>
+            <span class="card-label" data-i18n="image.translated">Translated</span>
             <span id="image-provider-meta" class="muted-meta"></span>
           </div>
 
           <div class="image-stage">
             <div id="empty-result-hint" class="empty-hint subtle">
-              <p class="empty-desc">上传或粘贴图片后，译图将自动渲染在这里</p>
+              <p class="empty-desc" data-i18n="image.emptyResult">The translated image will render here automatically</p>
             </div>
-            <div id="result-canvas-wrap" class="canvas-wrap zoomable hidden" title="点击放大查看">
+            <div id="result-canvas-wrap" class="canvas-wrap zoomable hidden" title="Click to zoom" data-i18n-title="image.clickToZoom">
               <canvas id="result-canvas"></canvas>
-              <span class="zoom-hint-pill">点击放大</span>
+              <span class="zoom-hint-pill" data-i18n="image.clickToZoom">Click to zoom</span>
             </div>
           </div>
         </div>
@@ -232,11 +233,11 @@
       <section id="blocks-panel" class="card blocks-card hidden">
         <div class="card-head">
           <div class="card-head-left">
-            <span class="card-label">双语校对与微调</span>
-            <span class="muted-meta">修改任意译文，上方译图 Canvas 会实时重绘</span>
+            <span class="card-label" data-i18n="blocks.title">Bilingual Proofread &amp; Edit</span>
+            <span class="muted-meta" data-i18n="blocks.hint">Edit any translation below to re-render the canvas in real time</span>
           </div>
           <div class="card-actions">
-            <button id="btn-copy-all-blocks" class="ghost-btn">复制全部双语</button>
+            <button id="btn-copy-all-blocks" class="ghost-btn" data-i18n="blocks.copyAll">Copy all</button>
           </div>
         </div>
         <div id="blocks-list" class="blocks-list"></div>
@@ -244,53 +245,60 @@
     </main>
   </div>
 
-  <!-- Lightweight Channel Preferences Modal -->
+  <!-- Lightweight Settings & Channel Preferences Modal -->
   <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="modal-card">
       <div class="modal-head">
-        <h2 id="settings-title">免费翻译通道偏好</h2>
-        <button id="btn-close-settings" class="close-btn" aria-label="关闭">✕</button>
+        <h2 id="settings-title" data-i18n="settings.title">Settings</h2>
+        <button id="btn-close-settings" class="close-btn" aria-label="Close" data-i18n-aria="settings.close">✕</button>
       </div>
 
       <div class="modal-body">
-        <label class="field-label" for="select-free-provider">默认翻译通道</label>
+        <label class="field-label" for="select-ui-lang" data-i18n="settings.uiLangLabel">Interface Language</label>
+        <select id="select-ui-lang" class="input-clean">
+          <option value="system" data-i18n="settings.uiLangSystem">Follow System</option>
+          <option value="en">English</option>
+          <option value="zh-CN">简体中文</option>
+        </select>
+
+        <label class="field-label" for="select-free-provider" style="margin-top: 14px;" data-i18n="settings.providerLabel">Default Translation Provider</label>
         <select id="select-free-provider" class="input-clean">
-          <option value="auto">智能免费（Chrome 端侧 AI → 免费极速在线 → 本地 Ollama）</option>
-          <option value="browser">仅浏览器端侧 Translator API（Chrome 离线零流量）</option>
-          <option value="ollama">仅本地 Ollama（完全离线私有）</option>
+          <option value="auto" data-i18n="settings.providerAuto">Smart Free (Chrome On-Device AI → Free Online → Local Ollama)</option>
+          <option value="browser" data-i18n="settings.providerBrowser">Browser Translator API Only (Chrome offline)</option>
+          <option value="ollama" data-i18n="settings.providerOllama">Local Ollama Only (100% private &amp; offline)</option>
         </select>
 
         <div class="field-grid" style="margin-top: 12px;">
           <div>
-            <label class="field-label" for="input-ollama-url">Ollama 地址（可选）</label>
+            <label class="field-label" for="input-ollama-url" data-i18n="settings.ollamaUrl">Ollama URL (Optional)</label>
             <input id="input-ollama-url" type="text" class="input-clean" value="http://localhost:11434" />
           </div>
           <div>
-            <label class="field-label" for="input-ollama-model">Ollama 模型（可选）</label>
+            <label class="field-label" for="input-ollama-model" data-i18n="settings.ollamaModel">Ollama Model (Optional)</label>
             <input id="input-ollama-model" type="text" class="input-clean" value="qwen2.5:7b" />
           </div>
         </div>
         <div class="test-row">
-          <button id="btn-check-ollama" class="ghost-btn" type="button">检测本地 Ollama</button>
+          <button id="btn-check-ollama" class="ghost-btn" type="button" data-i18n="settings.checkOllama">Check Local Ollama</button>
           <span id="ollama-status-text" class="muted-meta"></span>
         </div>
       </div>
 
       <div class="modal-foot">
-        <button id="btn-save-settings" class="primary-btn" type="button">保存</button>
+        <button id="btn-save-settings" class="primary-btn" type="button" data-i18n="settings.save">Save</button>
       </div>
     </div>
   </div>
 
   <!-- Full-Screen Image Lightbox (Wheel Zoom & Drag Pan) -->
-  <div id="image-lightbox" class="lightbox-backdrop hidden" role="dialog" aria-modal="true" aria-label="图片放大查看">
+  <div id="image-lightbox" class="lightbox-backdrop hidden" role="dialog" aria-modal="true" aria-label="Image zoom viewer" data-i18n-aria="lightbox.ariaLabel">
     <div class="lightbox-topbar">
-      <div class="lightbox-switch" role="group" aria-label="原图与译图切换">
-        <button id="lb-mode-source" class="lb-switch-btn" type="button">原图</button>
-        <button id="lb-mode-result" class="lb-switch-btn active" type="button">译图</button>
+      <div class="lightbox-switch" role="group" aria-label="Toggle original and translated" data-i18n-aria="lightbox.switchAria">
+        <button id="lb-mode-source" class="lb-switch-btn" type="button" data-i18n="image.original">Original</button>
+        <button id="lb-mode-result" class="lb-switch-btn active" type="button" data-i18n="image.translated">Translated</button>
       </div>
-      <div class="lightbox-hint hide-sm">滚轮缩放局部 · 拖拽平移 · 空格切换原/译图 · Esc 退出</div>
-      <button id="btn-close-lightbox" class="lb-close-btn" type="button" aria-label="关闭放大查看">✕</button>
+      <div class="lightbox-hint hide-sm" data-i18n="lightbox.hint">Scroll to zoom · Drag to pan · Space to toggle · Esc to close</div>
+      <button id="btn-close-lightbox" class="lb-close-btn" type="button" aria-label="Close viewer" data-i18n-aria="lightbox.closeAria">✕</button>
     </div>
 
     <div id="lightbox-stage" class="lightbox-stage">
@@ -298,11 +306,11 @@
     </div>
 
     <div class="lightbox-controls">
-      <button id="lb-zoom-out" class="lb-ctrl-btn" type="button" title="缩小">−</button>
+      <button id="lb-zoom-out" class="lb-ctrl-btn" type="button" title="Zoom out" data-i18n-title="lightbox.zoomOut">−</button>
       <span id="lb-zoom-label" class="lb-zoom-label">100%</span>
-      <button id="lb-zoom-in" class="lb-ctrl-btn" type="button" title="放大">+</button>
+      <button id="lb-zoom-in" class="lb-ctrl-btn" type="button" title="Zoom in" data-i18n-title="lightbox.zoomIn">+</button>
       <span class="lb-sep"></span>
-      <button id="lb-zoom-fit" class="lb-ctrl-btn" type="button">适应屏幕</button>
+      <button id="lb-zoom-fit" class="lb-ctrl-btn" type="button" data-i18n="lightbox.fit">Fit</button>
       <button id="lb-zoom-actual" class="lb-ctrl-btn" type="button">1:1</button>
     </div>
   </div>
