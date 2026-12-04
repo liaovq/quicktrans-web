@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Apple Ceramic White / Subtle Silver Surface -->
+    <linearGradient id="apple-surface" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#F2F2F7" />
+    </linearGradient>
+
+    <!-- Apple Blue Accent Gradient -->
+    <linearGradient id="apple-blue" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2997FF" />
+      <stop offset="100%" stop-color="#0071E3" />
+    </linearGradient>
+
+    <!-- Apple Graphite Tile Gradient -->
+    <linearGradient id="apple-graphite" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2C2C2E" />
+      <stop offset="100%" stop-color="#1C1C1E" />
+    </linearGradient>
+
+    <filter id="tile-shadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.12" />
+    </filter>
+  </defs>
+
+  <!-- Base Rounded Square (Apple Squircle proportions) -->
+  <rect x="20" y="20" width="472" height="472" rx="108" fill="url(#apple-surface)" stroke="#E5E5EA" stroke-width="4" />
+
+  <!-- Subtle Back Tile (Source "A" in Apple Graphite) -->
+  <g filter="url(#tile-shadow)">
+    <rect x="96" y="102" width="196" height="176" rx="36" fill="url(#apple-graphite)" />
+    <!-- Clean geometric SF-inspired 'A' -->
+    <path d="M194 142 L150 238 H171 L180 216 H208 L217 238 H238 L194 142 Z M186 199 L194 177 L202 199 Z"
+          fill="#FFFFFF" />
+  </g>
+
+  <!-- Crisp Front Tile (Target "文" in Apple Blue) -->
+  <g filter="url(#tile-shadow)">
+    <rect x="220" y="234" width="196" height="176" rx="36" fill="url(#apple-blue)" stroke="#FFFFFF" stroke-width="5" />
+    <!-- Clean geometric '文' -->
+    <path d="M318 267 V285 M272 293 H364 M293 293 C299 327 321 353 360 374 M343 293 C335 329 312 355 276 374"
+          fill="none" stroke="#FFFFFF" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+</svg>

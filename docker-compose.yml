@@ -1,0 +1,12 @@
+services:
+  quicktrans:
+    build: .
+    container_name: quicktrans-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${HOST_PORT:-3456}:3456"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=3456
+      # Optional: if reverse proxy does NOT strip the path prefix, set BASE_PATH=/translate
+      # - BASE_PATH=/translate
