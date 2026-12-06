@@ -80,7 +80,12 @@ const I18N = {
     'image.readError': 'Failed to read image file',
     'image.decodeError': 'Failed to decode image',
     'image.processing': 'Running OCR and rendering translation…',
+    'image.stagePreparing': 'Optimizing image for fast upload…',
+    'image.stageOcr': 'Running OCR ({kb} KB)…',
+    'image.stageTranslating': 'Detected {count} blocks ({ocrMs} ms) · Translating…',
+    'image.stageRetranslating': 'Reusing OCR · Translating {count} blocks…',
     'image.metaDone': 'OCR: {ocr} · {provider} · {count} blocks · {ms} ms',
+    'image.metaDoneDetail': 'OCR: {ocr} ({ocrMs}ms) · {provider} ({transMs}ms) · {count} blocks · {ms} ms',
     'image.failed': 'Failed: {message}',
     'blocks.title': 'Bilingual Proofread & Edit',
     'blocks.hint': 'Edit any translation below to re-render the canvas in real time',
@@ -184,7 +189,12 @@ const I18N = {
     'image.readError': '无法读取图片文件',
     'image.decodeError': '图片解码失败',
     'image.processing': '正在识别并原位回填…',
+    'image.stagePreparing': '正在压缩优化图片…',
+    'image.stageOcr': '正在高速识图（{kb} KB）…',
+    'image.stageTranslating': '已识别 {count} 处文字（{ocrMs} ms），正在批量翻译…',
+    'image.stageRetranslating': '复用识图结果，正在批量重译 {count} 处文字…',
     'image.metaDone': 'OCR: {ocr} · {provider} · {count} 处 · {ms} ms',
+    'image.metaDoneDetail': 'OCR: {ocr} ({ocrMs}ms) · {provider} ({transMs}ms) · {count} 处 · 共 {ms} ms',
     'image.failed': '失败：{message}',
     'blocks.title': '双语校对与微调',
     'blocks.hint': '修改任意译文，上方译图 Canvas 会实时重绘',
@@ -262,10 +272,16 @@ const state = {
   lastImageMeta: null,
   imageDataUrl: null,
   imageElement: null,
+  imageId: 0,
+  ocrCache: null,
+  blockColorsCache: null,
   blocks: [],
   textDebounceTimer: null,
   textAbortController: null,
+  imageAbortController: null,
+  browserDetector: null,
   browserTranslators: new Map(),
+  textCache: new Map(),
   lightbox: {
     open: false,
     mode: 'result', // 'source' | 'result'
@@ -411,14 +427,38 @@ function renderImageProviderMeta() {
     return;
   }
   if (meta.type === 'loading') {
-    el.imageProviderMeta.textContent = t('image.processing');
+    if (meta.stage === 'preparing') {
+      el.imageProviderMeta.textContent = t('image.stagePreparing');
+    } else if (meta.stage === 'ocr') {
+      el.imageProviderMeta.textContent = t('image.stageOcr', { kb: meta.kb ?? 0 });
+    } else if (meta.stage === 'translating') {
+      el.imageProviderMeta.textContent = t('image.stageTranslating', {
+        count: meta.count ?? 0,
+        ocrMs: meta.ocrMs ?? 0,
+      });
+    } else if (meta.stage === 'retranslating') {
+      el.imageProviderMeta.textContent = t('image.stageRetranslating', { count: meta.count ?? 0 });
+    } else {
+      el.imageProviderMeta.textContent = t('image.processing');
+    }
   } else if (meta.type === 'done') {
-    el.imageProviderMeta.textContent = t('image.metaDone', {
-      ocr: meta.ocrEngine,
-      provider: meta.translationProvider,
-      count: meta.count,
-      ms: meta.elapsed,
-    });
+    if (typeof meta.ocrMs === 'number' && typeof meta.transMs === 'number') {
+      el.imageProviderMeta.textContent = t('image.metaDoneDetail', {
+        ocr: meta.ocrEngine,
+        ocrMs: meta.ocrMs,
+        provider: meta.translationProvider,
+        transMs: meta.transMs,
+        count: meta.count,
+        ms: meta.elapsed,
+      });
+    } else {
+      el.imageProviderMeta.textContent = t('image.metaDone', {
+        ocr: meta.ocrEngine,
+        provider: meta.translationProvider,
+        count: meta.count,
+        ms: meta.elapsed,
+      });
+    }
   } else if (meta.type === 'error') {
     el.imageProviderMeta.textContent = t('image.failed', { message: meta.message });
   }
@@ -571,42 +611,132 @@ function renderHistory() {
   }
 }
 
-// ---------- Chrome Built-in On-Device Translator ----------
-async function tryBrowserBuiltInTranslate(text, sourceLang, targetLang) {
+// ---------- Client LRU Translation Cache ----------
+const CLIENT_TEXT_CACHE_MAX = 200;
+
+function getClientCacheKey(provider, sourceLang, targetLang, text) {
+  return `${provider}|${sourceLang}|${targetLang}|${text}`;
+}
+
+function getClientCachedText(key) {
+  const hit = state.textCache.get(key);
+  if (!hit) return null;
+  state.textCache.delete(key);
+  state.textCache.set(key, hit);
+  return hit;
+}
+
+function setClientCachedText(key, value) {
+  if (!value?.translatedText) return;
+  if (state.textCache.size >= CLIENT_TEXT_CACHE_MAX) {
+    const oldest = state.textCache.keys().next().value;
+    if (oldest !== undefined) state.textCache.delete(oldest);
+  }
+  state.textCache.set(key, value);
+}
+
+// ---------- Chrome Built-in On-Device Translator (Non-Blocking) ----------
+async function getBrowserLanguageDetector({ allowDownload = false } = {}) {
+  if (state.browserDetector) return state.browserDetector;
+  if (typeof window.LanguageDetector === 'undefined') {
+    throw new Error('Browser LanguageDetector unavailable');
+  }
+  if (typeof window.LanguageDetector.availability === 'function') {
+    const avail = await window.LanguageDetector.availability();
+    if (avail === 'unavailable' || (!allowDownload && avail !== 'available')) {
+      throw new Error(`LanguageDetector status: ${avail}`);
+    }
+  }
+  state.browserDetector = await window.LanguageDetector.create();
+  return state.browserDetector;
+}
+
+async function getBrowserTranslatorInstance(sourceLang, targetLang, { allowDownload = false } = {}) {
+  if (typeof window.Translator === 'undefined') {
+    throw new Error('Browser Translator API unavailable');
+  }
+  const key = `${sourceLang}->${targetLang}`;
+  let translator = state.browserTranslators.get(key);
+  if (translator) return translator;
+
+  const availability = await window.Translator.availability({
+    sourceLanguage: sourceLang,
+    targetLanguage: targetLang,
+  });
+  // Never block user waiting for a 50-100MB model download in `auto` mode
+  if (availability === 'unavailable' || (!allowDownload && availability !== 'available')) {
+    throw new Error(`Pair ${key} status: ${availability}`);
+  }
+  translator = await window.Translator.create({
+    sourceLanguage: sourceLang,
+    targetLanguage: targetLang,
+  });
+  state.browserTranslators.set(key, translator);
+  return translator;
+}
+
+async function tryBrowserBuiltInTranslate(text, sourceLang, targetLang, { allowDownload = false } = {}) {
   if (typeof window.Translator === 'undefined') {
     throw new Error('Browser Translator API unavailable');
   }
   if (!sourceLang || sourceLang === 'auto') {
-    if (typeof window.LanguageDetector !== 'undefined') {
-      const detector = await window.LanguageDetector.create();
-      const detected = await detector.detect(text);
-      sourceLang = detected?.[0]?.detectedLanguage || 'en';
-    } else {
-      throw new Error('Source language required for browser translator');
-    }
+    const detector = await getBrowserLanguageDetector({ allowDownload });
+    const detected = await detector.detect(text);
+    sourceLang = detected?.[0]?.detectedLanguage || 'en';
   }
-  const key = `${sourceLang}->${targetLang}`;
-  let translator = state.browserTranslators.get(key);
-  if (!translator) {
-    const availability = await window.Translator.availability({
-      sourceLanguage: sourceLang,
-      targetLanguage: targetLang,
-    });
-    if (availability === 'unavailable') {
-      throw new Error(`Pair ${key} unavailable on device`);
-    }
-    translator = await window.Translator.create({
-      sourceLanguage: sourceLang,
-      targetLanguage: targetLang,
-    });
-    state.browserTranslators.set(key, translator);
+  if (sourceLang === targetLang) {
+    return { translatedText: text, detectedLang: sourceLang, provider: 'same-lang' };
   }
+  const translator = await getBrowserTranslatorInstance(sourceLang, targetLang, { allowDownload });
   const translatedText = await translator.translate(text);
   return {
     translatedText,
     detectedLang: sourceLang,
     provider: 'browser-on-device',
   };
+}
+
+function splitLeadingBulletClient(rawText) {
+  const match = /^([•·▪▫◦‣⁃\-*]\s+)(.+)$/.exec((rawText || '').trim());
+  if (!match) return { prefix: '', body: (rawText || '').trim() };
+  return { prefix: match[1], body: match[2].trim() };
+}
+
+function isNonTranslatableClient(text) {
+  const t = text.trim();
+  if (!t) return true;
+  if (/^@[a-zA-Z0-9_.-]+$/.test(t)) return true;
+  if (/^https?:\/\/\S+$/i.test(t)) return true;
+  if (/^[\d.,%+\-/:KMBkmb万亿\s]+$/.test(t)) return true;
+  return false;
+}
+
+async function tryBrowserBatchTranslate(boxes, sourceLang, targetLang, { allowDownload = false } = {}) {
+  if (typeof window.Translator === 'undefined' || !boxes.length) {
+    throw new Error('Browser Translator API unavailable');
+  }
+  let resolvedSource = sourceLang;
+  if (!resolvedSource || resolvedSource === 'auto') {
+    const sample = boxes.map((b) => b.text).filter(Boolean).slice(0, 6).join('\n');
+    const detector = await getBrowserLanguageDetector({ allowDownload });
+    const detected = await detector.detect(sample);
+    resolvedSource = detected?.[0]?.detectedLanguage || 'en';
+  }
+  if (resolvedSource === targetLang) {
+    return { provider: 'same-lang', translations: boxes.map((b) => b.text) };
+  }
+  const translator = await getBrowserTranslatorInstance(resolvedSource, targetLang, { allowDownload });
+  const translations = [];
+  for (const box of boxes) {
+    const { prefix, body } = splitLeadingBulletClient(box.text);
+    if (!body || isNonTranslatableClient(body)) {
+      translations.push(box.text);
+      continue;
+    }
+    const out = await translator.translate(body);
+    translations.push(`${prefix}${out}`);
+  }
+  return { provider: 'browser-on-device', translations };
 }
 
 // ---------- Text Translation ----------
@@ -629,6 +759,21 @@ async function runTextTranslation(saveToHistory = true) {
   const sourceLang = el.sourceLang.value;
   const targetLang = el.targetLang.value;
   const started = performance.now();
+
+  const cacheKey = getClientCacheKey(state.prefs.freeProvider, sourceLang, targetLang, text);
+  const clientCached = getClientCachedText(cacheKey);
+  if (clientCached) {
+    const elapsed = Math.round(performance.now() - started);
+    el.targetText.textContent = clientCached.translatedText;
+    state.textMetaFromHistory = false;
+    el.textProviderMeta.textContent = `${clientCached.provider} (cache) · ${elapsed} ms`;
+    setStatus('status.done', 'success');
+    if (saveToHistory) {
+      pushHistory(text, clientCached.translatedText, sourceLang, targetLang);
+    }
+    return;
+  }
+
   setStatus('status.translating', 'loading');
 
   try {
@@ -638,7 +783,9 @@ async function runTextTranslation(saveToHistory = true) {
 
     if (useBrowserOnly || tryBrowserFirst) {
       try {
-        result = await tryBrowserBuiltInTranslate(text, sourceLang, targetLang);
+        result = await tryBrowserBuiltInTranslate(text, sourceLang, targetLang, {
+          allowDownload: useBrowserOnly,
+        });
       } catch (err) {
         if (useBrowserOnly) throw err;
       }
@@ -663,10 +810,12 @@ async function runTextTranslation(saveToHistory = true) {
       result = data;
     }
 
+    setClientCachedText(cacheKey, result);
     const elapsed = Math.round(performance.now() - started);
     el.targetText.textContent = result.translatedText;
     state.textMetaFromHistory = false;
-    el.textProviderMeta.textContent = `${result.provider} · ${elapsed} ms`;
+    const cacheTag = result.cached ? ' (cache)' : '';
+    el.textProviderMeta.textContent = `${result.provider}${cacheTag} · ${elapsed} ms`;
     setStatus('status.done', 'success');
 
     if (saveToHistory) {
@@ -684,7 +833,7 @@ function scheduleTextTranslation() {
   updateCharCount();
   if (!el.chkAutoTranslate.checked) return;
   clearTimeout(state.textDebounceTimer);
-  state.textDebounceTimer = setTimeout(() => runTextTranslation(false), 360);
+  state.textDebounceTimer = setTimeout(() => runTextTranslation(false), 200);
 }
 
 function speakText(text, langCode) {
@@ -842,10 +991,22 @@ function renderTranslatedCanvas() {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(img, 0, 0, w, h);
 
-  const imgData = ctx.getImageData(0, 0, w, h);
+  // Sample and cache per-block background/foreground colors once per image/layout
+  if (!state.blockColorsCache || state.blockColorsCache.length !== state.blocks.length) {
+    const imgData = ctx.getImageData(0, 0, w, h);
+    state.blockColorsCache = state.blocks.map((block) => {
+      const bx = Math.round(block.x * w);
+      const by = Math.round(block.y * h);
+      const bw = Math.max(8, Math.round(block.width * w));
+      const bh = Math.max(8, Math.round(block.height * h));
+      return sampleBoxColors(imgData, w, h, bx, by, bw, bh);
+    });
+  }
+
   const fontFamily = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif';
 
-  for (const block of state.blocks) {
+  for (let blockIdx = 0; blockIdx < state.blocks.length; blockIdx += 1) {
+    const block = state.blocks[blockIdx];
     const text = (block.translated || '').trim();
     if (!text) continue;
 
@@ -856,7 +1017,7 @@ function renderTranslatedCanvas() {
     const singleLineH = Math.max(10, Math.round((block.lineHeight || block.height) * h));
     const isMultiLine = (block.lineCount || 1) > 1;
 
-    const { bg, fg } = sampleBoxColors(imgData, w, h, bx, by, bw, bh);
+    const { bg, fg } = state.blockColorsCache[blockIdx];
 
     const padX = Math.min(4, Math.max(2, Math.round(singleLineH * 0.14)));
     const padY = Math.min(4, Math.max(2, Math.round(singleLineH * 0.16)));
@@ -994,7 +1155,51 @@ function renderBlocksList() {
   });
 }
 
+/**
+ * Downscale oversized photos/Retina screenshots before uploading to OCR while keeping
+ * the full-resolution image in the browser for crisp Canvas rendering.
+ * Limits short side <= 1440px and total pixels <= 2.4MP so tall screenshots stay sharp.
+ */
+function prepareImageForOcr(img, originalDataUrl) {
+  const origW = img.naturalWidth;
+  const origH = img.naturalHeight;
+  const shortSide = Math.min(origW, origH);
+  const pixels = origW * origH;
+
+  let scale = 1;
+  if (shortSide > 1440) {
+    scale = Math.min(scale, 1440 / shortSide);
+  }
+  if (pixels * scale * scale > 2_400_000) {
+    scale = Math.min(scale, Math.sqrt(2_400_000 / pixels));
+  }
+
+  // If image is already compact and under ~180 KB base64, avoid unnecessary re-encoding
+  if (scale >= 0.99 && originalDataUrl.length < 180_000) {
+    return originalDataUrl;
+  }
+
+  const targetW = Math.max(32, Math.round(origW * scale));
+  const targetH = Math.max(32, Math.round(origH * scale));
+  const offscreen = document.createElement('canvas');
+  offscreen.width = targetW;
+  offscreen.height = targetH;
+  const ctx = offscreen.getContext('2d');
+  // Paint white backdrop so transparent PNGs convert cleanly to JPEG
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, targetW, targetH);
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+
+  const jpegUrl = offscreen.toDataURL('image/jpeg', 0.82);
+  return jpegUrl.length < originalDataUrl.length ? jpegUrl : originalDataUrl;
+}
+
 async function processImageFile(fileOrDataUrl) {
+  if (state.imageAbortController) {
+    state.imageAbortController.abort();
+    state.imageAbortController = null;
+  }
+
   let dataUrl;
   if (typeof fileOrDataUrl === 'string') {
     dataUrl = fileOrDataUrl;
@@ -1007,7 +1212,11 @@ async function processImageFile(fileOrDataUrl) {
     });
   }
 
+  state.imageId += 1;
   state.imageDataUrl = dataUrl;
+  state.ocrCache = null;
+  state.blockColorsCache = null;
+
   const img = new Image();
   await new Promise((resolve, reject) => {
     img.onload = resolve;
@@ -1030,31 +1239,131 @@ async function processImageFile(fileOrDataUrl) {
   await translateCurrentImage();
 }
 
-async function translateCurrentImage() {
-  if (!state.imageDataUrl) return;
+async function translateCurrentImage({ forceOcr = false } = {}) {
+  if (!state.imageDataUrl || !state.imageElement) return;
+
+  if (state.imageAbortController) {
+    state.imageAbortController.abort();
+  }
+  const controller = new AbortController();
+  state.imageAbortController = controller;
+  const currentImageId = state.imageId;
+
   setStatus('status.ocrTranslating', 'loading');
-  state.lastImageMeta = { type: 'loading' };
-  renderImageProviderMeta();
+  const started = performance.now();
 
   try {
-    const started = performance.now();
-    const res = await fetch('./api/translate-image', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        imageDataUrl: state.imageDataUrl,
-        sourceLang: el.sourceLang.value,
-        targetLang: el.targetLang.value,
-        freeProvider: state.prefs.freeProvider,
-        ollamaUrl: state.prefs.ollamaUrl,
-        ollamaModel: state.prefs.ollamaModel,
-      }),
-    });
+    let ocrData = !forceOcr && state.ocrCache?.imageId === currentImageId ? state.ocrCache : null;
+    let ocrMs = 0;
 
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    // Phase 1: Lightweight upload + OCR (skipped when re-translating the same image)
+    if (!ocrData) {
+      state.lastImageMeta = { type: 'loading', stage: 'preparing' };
+      renderImageProviderMeta();
 
-    state.blocks = data.blocks || [];
+      const uploadDataUrl = prepareImageForOcr(state.imageElement, state.imageDataUrl);
+      const payloadKb = Math.max(1, Math.round((uploadDataUrl.length * 0.75) / 1024));
+      state.lastImageMeta = { type: 'loading', stage: 'ocr', kb: payloadKb };
+      renderImageProviderMeta();
+
+      const ocrStart = performance.now();
+      const ocrRes = await fetch('./api/ocr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({ imageDataUrl: uploadDataUrl }),
+      });
+      const ocrJson = await ocrRes.json();
+      if (!ocrRes.ok) throw new Error(ocrJson.error || `HTTP ${ocrRes.status}`);
+
+      ocrMs = ocrJson.timings?.ocrMs ?? Math.round(performance.now() - ocrStart);
+      ocrData = {
+        imageId: currentImageId,
+        ocrEngine: ocrJson.ocrEngine,
+        width: ocrJson.width,
+        height: ocrJson.height,
+        boxes: ocrJson.boxes || [],
+      };
+      state.ocrCache = ocrData;
+      state.blockColorsCache = null;
+
+      // Preview OCR boxes immediately if toggled on
+      if (el.chkShowBoxes.checked) {
+        state.blocks = ocrData.boxes.map((box) => ({ ...box, original: box.text, translated: box.text }));
+        drawOverlayBoxes();
+      }
+    }
+
+    // Phase 2: Single-request batch translation (or instant on-device translation)
+    const boxes = ocrData.boxes || [];
+    state.lastImageMeta = {
+      type: 'loading',
+      stage: ocrMs > 0 ? 'translating' : 'retranslating',
+      count: boxes.length,
+      ocrMs,
+    };
+    renderImageProviderMeta();
+
+    const transStart = performance.now();
+    let translationProvider = 'none';
+    let translations = [];
+
+    if (boxes.length > 0) {
+      const sourceLang = el.sourceLang.value;
+      const targetLang = el.targetLang.value;
+      const useBrowserOnly = state.prefs.freeProvider === 'browser';
+      const tryBrowserFirst = state.prefs.freeProvider === 'auto';
+
+      let browserBatch = null;
+      if (useBrowserOnly || tryBrowserFirst) {
+        try {
+          browserBatch = await tryBrowserBatchTranslate(boxes, sourceLang, targetLang, {
+            allowDownload: useBrowserOnly,
+          });
+        } catch (err) {
+          if (useBrowserOnly) throw err;
+        }
+      }
+
+      if (browserBatch) {
+        translationProvider = browserBatch.provider;
+        translations = browserBatch.translations;
+      } else {
+        const transRes = await fetch('./api/translate-blocks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            blocks: boxes.map((b) => ({ text: b.text })),
+            sourceLang,
+            targetLang,
+            freeProvider: state.prefs.freeProvider,
+            ollamaUrl: state.prefs.ollamaUrl,
+            ollamaModel: state.prefs.ollamaModel,
+          }),
+        });
+        const transJson = await transRes.json();
+        if (!transRes.ok) throw new Error(transJson.error || `HTTP ${transRes.status}`);
+        translationProvider = transJson.translationProvider || 'google-fast';
+        translations = transJson.translations || [];
+      }
+    }
+
+    if (controller.signal.aborted || state.imageId !== currentImageId) return;
+
+    const transMs = Math.round(performance.now() - transStart);
+    state.blocks = boxes.map((box, index) => ({
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      height: box.height,
+      lineHeight: box.lineHeight || box.height,
+      lineCount: box.lineCount || 1,
+      confidence: box.confidence,
+      original: box.text,
+      translated: translations[index] ?? box.text,
+    }));
+
     const elapsed = Math.round(performance.now() - started);
 
     el.emptyResultHint.classList.add('hidden');
@@ -1066,14 +1375,17 @@ async function translateCurrentImage() {
 
     state.lastImageMeta = {
       type: 'done',
-      ocrEngine: data.ocrEngine,
-      translationProvider: data.translationProvider,
+      ocrEngine: ocrData.ocrEngine,
+      translationProvider,
+      ocrMs,
+      transMs,
       count: state.blocks.length,
       elapsed,
     };
     renderImageProviderMeta();
     setStatus('status.imageDone', 'success');
   } catch (err) {
+    if (err.name === 'AbortError') return;
     state.lastImageMeta = { type: 'error', message: err.message };
     renderImageProviderMeta();
     setStatus('status.imageFailed', 'error');
@@ -1081,8 +1393,15 @@ async function translateCurrentImage() {
 }
 
 function clearImageWorkspace() {
+  if (state.imageAbortController) {
+    state.imageAbortController.abort();
+    state.imageAbortController = null;
+  }
+  state.imageId += 1;
   state.imageDataUrl = null;
   state.imageElement = null;
+  state.ocrCache = null;
+  state.blockColorsCache = null;
   state.blocks = [];
   state.lastImageMeta = null;
   el.sourcePreviewImg.src = '';
@@ -1253,7 +1572,9 @@ window.addEventListener('paste', (e) => {
 });
 
 el.chkShowBoxes.addEventListener('change', drawOverlayBoxes);
-el.btnRetranslateImage.addEventListener('click', translateCurrentImage);
+el.btnRetranslateImage.addEventListener('click', (e) => {
+  translateCurrentImage({ forceOcr: Boolean(e.shiftKey) });
+});
 el.btnClearImage.addEventListener('click', clearImageWorkspace);
 el.btnDownloadImage.addEventListener('click', () => {
   if (!state.imageElement) return;
@@ -1501,3 +1822,9 @@ window.addEventListener('languagechange', () => {
 // Init
 initTheme();
 applyUiLanguage();
+
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}

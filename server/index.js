@@ -1,8 +1,14 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { detectImageText } from './ocr.js';
+import {
+  detectImageText,
+  warmupOcrEngine,
+  getOcrWorkerStatus,
+} from './ocr.js';
 import {
   translateFreeOrLocal,
   translateBlocksFreeOrLocal,
@@ -27,6 +33,11 @@ const MIME_TYPES = {
   '.jpg': 'image/jpeg',
   '.ico': 'image/x-icon',
 };
+
+const COMPRESSIBLE_EXTS = new Set(['.html', '.css', '.js', '.json', '.webmanifest', '.svg']);
+
+/** @type {Map<string, { ext: string, mime: string, etag: string, raw: Buffer, gzip: Buffer|null, br: Buffer|null }>} */
+const staticCache = new Map();
 
 function normalizeBasePath(raw) {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -67,7 +78,60 @@ async function readJsonBody(req) {
   return raw ? JSON.parse(raw) : {};
 }
 
-async function serveStatic(reqPath, res) {
+async function loadStaticAsset(resolved) {
+  const cached = staticCache.get(resolved);
+  if (cached) return cached;
+
+  const stat = await fs.stat(resolved);
+  if (!stat.isFile()) return null;
+
+  const ext = path.extname(resolved).toLowerCase();
+  const raw = await fs.readFile(resolved);
+  const hash = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
+  const etag = `"${hash}"`;
+  const compressible = COMPRESSIBLE_EXTS.has(ext) && raw.length >= 256;
+
+  const entry = {
+    ext,
+    mime: MIME_TYPES[ext] || 'application/octet-stream',
+    etag,
+    raw,
+    gzip: compressible ? zlib.gzipSync(raw, { level: 9 }) : null,
+    br: compressible
+      ? zlib.brotliCompressSync(raw, {
+          params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 },
+        })
+      : null,
+  };
+  staticCache.set(resolved, entry);
+  return entry;
+}
+
+async function preloadStaticAssets() {
+  try {
+    const files = await fs.readdir(PUBLIC_DIR);
+    await Promise.all(
+      files.map((name) => loadStaticAsset(path.join(PUBLIC_DIR, name)).catch(() => null))
+    );
+  } catch (err) {
+    console.warn('[static] Preload failed:', err.message);
+  }
+}
+
+function getCacheControl(relative, hasVersionQuery) {
+  if (relative === 'sw.js') {
+    return 'no-cache, no-store, must-revalidate';
+  }
+  if (relative === 'index.html') {
+    return 'public, max-age=0, must-revalidate';
+  }
+  if (hasVersionQuery) {
+    return 'public, max-age=31536000, immutable';
+  }
+  return 'public, max-age=604800, stale-while-revalidate=86400';
+}
+
+async function serveStatic(req, reqPath, url, res) {
   const relative = reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/, '');
   const resolved = path.resolve(PUBLIC_DIR, relative);
   if (resolved !== PUBLIC_DIR && !resolved.startsWith(PUBLIC_DIR + path.sep)) {
@@ -77,19 +141,47 @@ async function serveStatic(reqPath, res) {
   }
 
   try {
-    const stat = await fs.stat(resolved);
-    if (!stat.isFile()) {
+    const asset = await loadStaticAsset(resolved);
+    if (!asset) {
       res.writeHead(404);
       res.end('Not found');
       return;
     }
-    const ext = path.extname(resolved).toLowerCase();
-    const content = await fs.readFile(resolved);
-    res.writeHead(200, {
-      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Content-Length': content.length,
-    });
-    res.end(content);
+
+    const cacheControl = getCacheControl(relative, url.searchParams.has('v'));
+    const headers = {
+      'Content-Type': asset.mime,
+      'Cache-Control': cacheControl,
+      ETag: asset.etag,
+    };
+    if (asset.br || asset.gzip) {
+      headers.Vary = 'Accept-Encoding';
+    }
+
+    const inm = req.headers['if-none-match'];
+    if (inm && inm.split(',').some((tag) => tag.trim() === asset.etag || tag.trim() === `W/${asset.etag}`)) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    let payload = asset.raw;
+    if (asset.br && acceptEncoding.includes('br')) {
+      payload = asset.br;
+      headers['Content-Encoding'] = 'br';
+    } else if (asset.gzip && acceptEncoding.includes('gzip')) {
+      payload = asset.gzip;
+      headers['Content-Encoding'] = 'gzip';
+    }
+
+    headers['Content-Length'] = payload.length;
+    res.writeHead(200, headers);
+    if (req.method === 'HEAD') {
+      res.end();
+    } else {
+      res.end(payload);
+    }
   } catch {
     res.writeHead(404);
     res.end('Not found');
@@ -103,6 +195,7 @@ async function handleApi(req, res, pathname, url) {
       ok: true,
       platform: process.platform,
       basePath: BASE_PATH || '/',
+      ocr: getOcrWorkerStatus(),
       ollama,
     });
     return;
@@ -110,12 +203,13 @@ async function handleApi(req, res, pathname, url) {
 
   if (req.method === 'GET' && pathname === '/api/ollama-status') {
     const targetUrl = url.searchParams.get('url') || 'http://localhost:11434';
-    const status = await getOllamaStatus(targetUrl);
+    const status = await getOllamaStatus(targetUrl, { forceRefresh: true });
     sendJson(res, 200, status);
     return;
   }
 
   if (req.method === 'POST' && pathname === '/api/translate') {
+    const t0 = performance.now();
     const body = await readJsonBody(req);
     const result = await translateFreeOrLocal({
       text: body.text || '',
@@ -125,11 +219,73 @@ async function handleApi(req, res, pathname, url) {
       ollamaUrl: body.ollamaUrl,
       ollamaModel: body.ollamaModel,
     });
-    sendJson(res, 200, result);
+    sendJson(res, 200, {
+      ...result,
+      timings: { translateMs: Math.round(performance.now() - t0) },
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/ocr') {
+    const t0 = performance.now();
+    const body = await readJsonBody(req);
+    if (!body.imageDataUrl) {
+      sendJson(res, 400, { error: 'Missing imageDataUrl' });
+      return;
+    }
+
+    const ocrResult = await detectImageText(body.imageDataUrl);
+    const ocrMs = Math.round(performance.now() - t0);
+    const boxes = ocrResult.boxes.map((box) => ({
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      height: box.height,
+      lineHeight: box.lineHeight || box.height,
+      lineCount: box.lineCount || 1,
+      confidence: box.confidence,
+      text: box.text,
+    }));
+
+    sendJson(res, 200, {
+      ocrEngine: ocrResult.engine,
+      width: ocrResult.width,
+      height: ocrResult.height,
+      boxes,
+      timings: {
+        ocrMs,
+        ...(ocrResult.timings || {}),
+      },
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/translate-blocks') {
+    const t0 = performance.now();
+    const body = await readJsonBody(req);
+    const rawBlocks = Array.isArray(body.blocks) ? body.blocks : [];
+    const { provider, translations, cacheHits } = rawBlocks.length
+      ? await translateBlocksFreeOrLocal({
+          blocks: rawBlocks.map((b) => (typeof b === 'string' ? { text: b } : b)),
+          sourceLang: body.sourceLang || 'auto',
+          targetLang: body.targetLang || 'zh-CN',
+          freeProvider: body.freeProvider || 'auto',
+          ollamaUrl: body.ollamaUrl,
+          ollamaModel: body.ollamaModel,
+        })
+      : { provider: 'none', translations: [], cacheHits: 0 };
+
+    sendJson(res, 200, {
+      translationProvider: provider,
+      translations,
+      cacheHits,
+      timings: { translateMs: Math.round(performance.now() - t0) },
+    });
     return;
   }
 
   if (req.method === 'POST' && pathname === '/api/translate-image') {
+    const t0 = performance.now();
     const body = await readJsonBody(req);
     const {
       imageDataUrl,
@@ -145,7 +301,11 @@ async function handleApi(req, res, pathname, url) {
       return;
     }
 
+    const ocrStart = performance.now();
     const ocrResult = await detectImageText(imageDataUrl);
+    const ocrMs = Math.round(performance.now() - ocrStart);
+
+    const transStart = performance.now();
     const { provider, translations } = ocrResult.boxes.length
       ? await translateBlocksFreeOrLocal({
           blocks: ocrResult.boxes,
@@ -156,6 +316,7 @@ async function handleApi(req, res, pathname, url) {
           ollamaModel,
         })
       : { provider: 'none', translations: [] };
+    const translateMs = Math.round(performance.now() - transStart);
 
     const blocks = ocrResult.boxes.map((box, index) => ({
       x: box.x,
@@ -175,6 +336,12 @@ async function handleApi(req, res, pathname, url) {
       width: ocrResult.width,
       height: ocrResult.height,
       blocks,
+      timings: {
+        ocrMs,
+        translateMs,
+        totalMs: Math.round(performance.now() - t0),
+        ...(ocrResult.timings || {}),
+      },
     });
     return;
   }
@@ -197,7 +364,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith('/api/')) {
       await handleApi(req, res, pathname, url);
     } else {
-      await serveStatic(pathname, res);
+      await serveStatic(req, pathname, url, res);
     }
   } catch (err) {
     console.error('[server error]', err);
@@ -207,6 +374,12 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+
+await preloadStaticAssets();
+
 server.listen(PORT, HOST, () => {
   console.log(`QuickTrans running at http://${HOST}:${PORT}${BASE_PATH || '/'}`);
+  warmupOcrEngine();
 });

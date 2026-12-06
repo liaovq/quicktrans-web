@@ -1,5 +1,6 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import readline from 'node:readline';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -199,10 +200,190 @@ async function writeTempImage(dataUrl) {
   return tempPath;
 }
 
+/**
+ * Persistent warm RapidOCR worker process communicating over NDJSON stdin/stdout.
+ * Eliminates ~1s Python + ONNX/OpenVINO cold-start overhead on every image request.
+ */
+class RapidOcrWorker {
+  constructor() {
+    this.proc = null;
+    this.rl = null;
+    this.readyPromise = null;
+    this.engineName = null;
+    this.initMs = null;
+    this.queue = [];
+    this.active = null;
+    this.stderrTail = '';
+  }
+
+  getStatus() {
+    return {
+      running: Boolean(this.proc && !this.proc.killed && this.proc.exitCode === null),
+      engine: this.engineName,
+      initMs: this.initMs,
+    };
+  }
+
+  async ensureStarted() {
+    if (this.readyPromise) return this.readyPromise;
+
+    this.readyPromise = new Promise((resolve, reject) => {
+      const pythonBin = process.env.OCR_PYTHON || 'python3';
+      const proc = spawn(pythonBin, [RAPIDOCR_PY, '--worker'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { ...process.env, PYTHONUNBUFFERED: '1' },
+      });
+      this.proc = proc;
+      this.stderrTail = '';
+
+      let settledReady = false;
+      const startTimer = setTimeout(() => {
+        if (!settledReady) {
+          settledReady = true;
+          this.reset(new Error('RapidOCR worker startup timed out'));
+          reject(new Error('RapidOCR worker startup timed out'));
+        }
+      }, 30000);
+
+      proc.stderr.on('data', (chunk) => {
+        this.stderrTail = (this.stderrTail + chunk.toString('utf8')).slice(-2000);
+      });
+
+      const rl = readline.createInterface({ input: proc.stdout });
+      this.rl = rl;
+
+      rl.on('line', (line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        let msg;
+        try {
+          msg = JSON.parse(trimmed);
+        } catch {
+          return;
+        }
+
+        if (!settledReady && msg.ready) {
+          settledReady = true;
+          clearTimeout(startTimer);
+          this.engineName = msg.engine || 'rapidocr';
+          this.initMs = msg.initMs ?? null;
+          console.log(`[ocr] Persistent worker ready: ${this.engineName} (init ${this.initMs} ms)`);
+          resolve();
+          return;
+        }
+
+        if (this.active && (msg.id === this.active.id || msg.id === null)) {
+          const current = this.active;
+          this.active = null;
+          clearTimeout(current.timer);
+          if (msg.ok) {
+            current.resolve(msg);
+          } else {
+            current.reject(new Error(msg.error || 'RapidOCR worker error'));
+          }
+          this.pump();
+        }
+      });
+
+      proc.on('error', (err) => {
+        clearTimeout(startTimer);
+        const wrapped = new Error(`RapidOCR spawn error: ${err.message}`);
+        if (!settledReady) {
+          settledReady = true;
+          reject(wrapped);
+        }
+        this.reset(wrapped);
+      });
+
+      proc.on('exit', (code, signal) => {
+        clearTimeout(startTimer);
+        const detail = this.stderrTail.trim().split('\n').slice(-2).join(' | ');
+        const err = new Error(
+          `RapidOCR worker exited (code=${code}, signal=${signal})${detail ? `: ${detail}` : ''}`
+        );
+        if (!settledReady) {
+          settledReady = true;
+          reject(err);
+        }
+        this.reset(err);
+      });
+    });
+
+    return this.readyPromise;
+  }
+
+  reset(err) {
+    if (this.rl) {
+      this.rl.close();
+      this.rl = null;
+    }
+    if (this.proc && !this.proc.killed) {
+      try {
+        this.proc.kill('SIGKILL');
+      } catch {}
+    }
+    this.proc = null;
+    this.readyPromise = null;
+    this.engineName = null;
+
+    if (this.active) {
+      const current = this.active;
+      this.active = null;
+      clearTimeout(current.timer);
+      current.reject(err);
+    }
+    while (this.queue.length > 0) {
+      const next = this.queue.shift();
+      next.reject(err);
+    }
+  }
+
+  pump() {
+    if (this.active || this.queue.length === 0 || !this.proc?.stdin?.writable) {
+      return;
+    }
+    const job = this.queue.shift();
+    this.active = job;
+    job.timer = setTimeout(() => {
+      const timeoutErr = new Error('RapidOCR worker request timed out');
+      this.reset(timeoutErr);
+    }, 30000);
+    this.proc.stdin.write(`${JSON.stringify({ id: job.id, imagePath: job.imagePath })}\n`);
+  }
+
+  async recognize(imagePath) {
+    await this.ensureStarted();
+    return new Promise((resolve, reject) => {
+      const id = crypto.randomUUID();
+      this.queue.push({ id, imagePath, resolve, reject, timer: null });
+      this.pump();
+    });
+  }
+}
+
+const rapidWorker = new RapidOcrWorker();
+
+export function getOcrWorkerStatus() {
+  return rapidWorker.getStatus();
+}
+
+/**
+ * Proactively warm up the persistent RapidOCR worker on Linux servers at startup
+ * so the first image translation has zero cold-start delay.
+ */
+export function warmupOcrEngine() {
+  if (process.platform === 'darwin' || process.platform === 'win32') return;
+  if (process.env.OCR_DISABLE_WARMUP === '1') return;
+  rapidWorker.ensureStarted().catch((err) => {
+    console.warn(`[ocr] Background RapidOCR warmup skipped: ${err.message}`);
+  });
+}
+
 async function runVisionOcr(imagePath, langs = 'zh-Hans,en-US,ja-JP,ko-KR') {
   if (process.platform !== 'darwin') {
     throw new Error('Apple Vision OCR requires macOS');
   }
+  const t0 = performance.now();
   try {
     await fs.access(VISION_BIN);
   } catch {
@@ -220,6 +401,7 @@ async function runVisionOcr(imagePath, langs = 'zh-Hans,en-US,ja-JP,ko-KR') {
     width: parsed.width,
     height: parsed.height,
     boxes: mergeBoxesIntoParagraphs(filtered),
+    timings: { totalMs: Math.round(performance.now() - t0) },
   };
 }
 
@@ -227,6 +409,7 @@ async function runWindowsOcr(imagePath) {
   if (process.platform !== 'win32') {
     throw new Error('Windows OCR requires win32');
   }
+  const t0 = performance.now();
   const { stdout } = await execFileAsync(
     'powershell',
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', WIN_OCR_PS1, '-ImagePath', imagePath],
@@ -239,22 +422,19 @@ async function runWindowsOcr(imagePath) {
     width: parsed.width,
     height: parsed.height,
     boxes: mergeBoxesIntoParagraphs(filtered),
+    timings: { totalMs: Math.round(performance.now() - t0) },
   };
 }
 
 async function runRapidOcr(imagePath) {
-  const pythonBin = process.env.OCR_PYTHON || 'python3';
-  const { stdout } = await execFileAsync(pythonBin, [RAPIDOCR_PY, imagePath], {
-    timeout: 30000,
-    maxBuffer: 4 * 1024 * 1024,
-  });
-  const parsed = JSON.parse(stdout.trim());
+  const parsed = await rapidWorker.recognize(imagePath);
   const filtered = filterNoiseBoxes(parsed.boxes, parsed.width, parsed.height);
   return {
-    engine: 'rapidocr',
+    engine: parsed.engine || 'rapidocr',
     width: parsed.width,
     height: parsed.height,
     boxes: mergeBoxesIntoParagraphs(filtered),
+    timings: parsed.timings || null,
   };
 }
 
@@ -356,6 +536,7 @@ function groupTesseractWords(tsvText) {
 }
 
 async function runTesseractOcr(imagePath) {
+  const t0 = performance.now();
   const { stdout } = await execFileAsync(
     'tesseract',
     [imagePath, 'stdout', '--psm', '6', 'tsv'],
@@ -367,6 +548,7 @@ async function runTesseractOcr(imagePath) {
     width: parsed.width,
     height: parsed.height,
     boxes: parsed.boxes,
+    timings: { totalMs: Math.round(performance.now() - t0) },
   };
 }
 
