@@ -2,7 +2,7 @@
 
 [English](./README.md) | 简体中文
 
-轻量、零 npm 依赖的本地 / 自托管翻译 Web App（`v1.5.0`），采用 Apple 极简视觉风格，主打**免配置、免费、极速**：
+轻量、零 npm 依赖的本地 / 自托管翻译 Web App（`v1.5.1`），采用 Apple 极简视觉风格，主打**免配置、免费、极速**：
 
 - **线上体验**：https://www.twenor.com/translate/
 
@@ -58,6 +58,7 @@ location /translate/ {
 
 ## 更新日志
 
+- **v1.5.1**：支持从远程线上站点（如 `https://www.twenor.com/translate/`）**由浏览器直连用户本机 Ollama**（`http://localhost:11434`），统一覆盖模型扫描、样例检测、文本翻译、图片 OCR 块翻译与文章长文分批翻译；支持旧缓存模型名自动对齐至本机已装模型、精准 CORS 诊断提示，以及本机 Ollama 离线时自动回退免费通道。
 - **v1.5.0**：新增「文章阅读」Tab，完整支持 X 长文（Draft.js 结构化块与内嵌高清配图原位还原）、普通推文、外文网页正文及浏览器富文本粘贴保底，提供双语对照/仅译文/仅原文切换、SSRF 防护图片代理、文章配图一键原位 OCR 翻译、Markdown 复制、PDF 打印与 PWA `share_target`；升级设置为可选 **LLM 优先引擎**（本地 Ollama + OpenAI 兼容 API），新增真实检测与样例翻译接口（`POST /api/llm-test`）、上下文批量 JSON 翻译及不可用时自动回退免费通道。
 - **v1.4.0**：全链路性能深度优化——服务端静态资源内存预压缩（`br`/`gzip` + `ETag`/`304`/`immutable`）配合 Service Worker 实现二次访问秒开；修复 Chrome 端侧 AI 静默下载阻塞；升级为单次批量 POST 翻译 + 429 熔断器 + 前后端 LRU 缓存；新增前端自适应轻量化传图、常驻热 RapidOCR Worker（OpenVINO 优先 / ONNX 回退）、拆分 `/api/ocr` + `/api/translate-blocks` 支持切换语言零 OCR 秒重译与分阶段耗时展示。
 - **v1.3.1**：为 `index.html` 静态资源引用增加版本参数（`?v=1.3.1`），解决版本发布后 CDN / 浏览器命中旧缓存的问题。

@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-A lightweight, zero-npm-dependency local / self-hosted translation web app (`v1.5.0`) featuring an Apple-inspired minimalist UI, built around **zero-config, free, and instant** translation:
+A lightweight, zero-npm-dependency local / self-hosted translation web app (`v1.5.1`) featuring an Apple-inspired minimalist UI, built around **zero-config, free, and instant** translation:
 
 - **Live Demo**: https://www.twenor.com/translate/
 
@@ -58,6 +58,7 @@ location /translate/ {
 
 ## Changelog
 
+- **v1.5.1**: Enabled **browser-direct local Ollama** routing when accessing a remote/self-hosted QuickTrans domain (e.g., `https://www.twenor.com/translate/`) with `http://localhost:11434`, allowing the browser to call the user's own Mac/PC Ollama directly for text, image OCR, and article translation (with automatic model auto-alignment, clear CORS guidance, and seamless fallback to free translation when offline).
 - **v1.5.0**: Added the **Article Reader** tab for X Articles (full Draft.js blocks + inline `media_entities` images), regular X posts, web articles, and browser Rich HTML Paste fallback, complete with Bilingual/Translated/Original view modes, SSRF-safe image proxying, one-click in-place OCR translation for embedded article images, Markdown export, Print/PDF styling, and PWA `share_target`; upgraded Settings with an optional **Priority LLM Engine** (local Ollama + OpenAI-compatible APIs), live connectivity + sample translation verification (`POST /api/llm-test`), context-aware LLM JSON batching, and automatic fallback to free translation.
 - **v1.4.0**: Major end-to-end performance overhaul — added pre-compressed in-memory static caching (`ETag` / `304` / `immutable`) + App Shell Service Worker for instant repeat page loads; fixed non-blocking Chrome on-device AI checks; upgraded translation to single-request multi-block batch POST with 429 circuit breaker and LRU caching; added client-side smart image resizing, persistent warm RapidOCR worker (OpenVINO primary + ONNX fallback), two-phase OCR/translate APIs with cached OCR reuse on language switches, and per-stage latency telemetry.
 - **v1.3.1**: Added version query strings (`?v=1.3.1`) to static assets in `index.html` to bust CDN/browser caches across releases.

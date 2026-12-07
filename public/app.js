@@ -125,6 +125,7 @@ const I18N = {
     'settings.llmTesting': 'Testing connection and running sample translation…',
     'settings.llmTestOk': '✓ Connected ({ms} ms) · {provider}\nSample: "{orig}" → "{trans}"',
     'settings.llmTestFail': '✕ Check failed: {error}',
+    'settings.llmDirectCorsHint': 'Cannot reach local Ollama at {url} from browser. Make sure Ollama is running locally, allow this site in OLLAMA_ORIGINS (e.g. OLLAMA_ORIGINS="{origin}"), and click Allow if Chrome asks for Local Network access.',
     'settings.llmActivePill': 'Active: {label}',
     'settings.save': 'Save',
     'article.urlPlaceholder': 'Paste an X Article / X post URL (e.g. https://x.com/.../status/...) or any web article link…',
@@ -280,6 +281,7 @@ const I18N = {
     'settings.llmTesting': '正在检测连接并执行样例翻译…',
     'settings.llmTestOk': '✓ 检测通过（{ms} ms）· {provider}\n实测样例：「{orig}」→「{trans}」',
     'settings.llmTestFail': '✕ 检测未通过：{error}',
+    'settings.llmDirectCorsHint': '浏览器无法直连本机 Ollama（{url}）。请确认本机已启动 Ollama，已配置 OLLAMA_ORIGINS="{origin}" 放行当前站点，且如 Chrome 弹出“允许访问本地网络”请点击允许。',
     'settings.llmActivePill': '已启用：{label}',
     'settings.save': '保存',
     'article.urlPlaceholder': '粘贴 X 长文 / 推文链接（如 https://x.com/.../status/...）或任意外文文章链接…',
@@ -338,6 +340,385 @@ const TTS_LANG_MAP = {
   es: 'es-ES',
   ru: 'ru-RU',
 };
+
+const LANG_LABELS_CLIENT = {
+  auto: 'Auto Detect',
+  'zh-CN': 'Simplified Chinese (简体中文)',
+  'zh-TW': 'Traditional Chinese (繁體中文)',
+  en: 'English',
+  ja: 'Japanese (日本語)',
+  ko: 'Korean (한국어)',
+  fr: 'French (Français)',
+  de: 'German (Deutsch)',
+  es: 'Spanish (Español)',
+  ru: 'Russian (Русский)',
+};
+
+function isLoopbackUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * When QuickTrans is served from a remote domain (e.g. https://www.twenor.com/translate/),
+ * a localhost/127.0.0.1 Ollama URL refers to the user's own computer — so the browser
+ * must talk to local Ollama directly instead of asking the remote VPS backend.
+ */
+function shouldUseDirectBrowserOllama(ollamaUrl) {
+  return isLoopbackUrl(ollamaUrl) && !isLoopbackUrl(window.location.origin);
+}
+
+function cleanLlmTextClient(raw) {
+  return String(raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+}
+
+function parseLlmBatchJsonClient(rawContent, expectedCount) {
+  let cleaned = cleanLlmTextClient(rawContent);
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(cleaned);
+  if (fence) cleaned = fence[1].trim();
+
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const objStart = cleaned.indexOf('{');
+    const objEnd = cleaned.lastIndexOf('}');
+    const arrStart = cleaned.indexOf('[');
+    const arrEnd = cleaned.lastIndexOf(']');
+    const candidate =
+      objStart !== -1 && objEnd > objStart && (arrStart === -1 || objStart < arrStart)
+        ? cleaned.slice(objStart, objEnd + 1)
+        : arrStart !== -1 && arrEnd > arrStart
+          ? cleaned.slice(arrStart, arrEnd + 1)
+          : '';
+    if (!candidate) throw new Error('Invalid JSON from Ollama');
+    parsed = JSON.parse(candidate);
+  }
+
+  let list = null;
+  if (Array.isArray(parsed)) {
+    list = parsed;
+  } else if (parsed && Array.isArray(parsed.translations)) {
+    list = parsed.translations;
+  } else if (parsed && typeof parsed === 'object') {
+    const indexed = [];
+    let ok = true;
+    for (let i = 0; i < expectedCount; i += 1) {
+      if (typeof parsed[String(i)] === 'string') indexed.push(parsed[String(i)]);
+      else {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) list = indexed;
+  }
+
+  if (!Array.isArray(list) || list.length !== expectedCount) {
+    throw new Error(`Batch count mismatch: expected ${expectedCount}`);
+  }
+  return list.map((item) => {
+    if (typeof item === 'string') return item.trim();
+    if (item && typeof item === 'object' && typeof item.text === 'string') return item.text.trim();
+    throw new Error('Batch item is not a string');
+  });
+}
+
+async function ollamaDirectGetModels(baseUrl) {
+  const base = String(baseUrl || 'http://localhost:11434').trim().replace(/\/+$/, '');
+  const res = await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(3000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  return Array.isArray(data?.models) ? data.models.map((m) => m.name).filter(Boolean) : [];
+}
+
+async function ollamaDirectTranslateSingle({
+  baseUrl,
+  model,
+  text,
+  sourceLang = 'auto',
+  targetLang = 'zh-CN',
+  context = null,
+  signal = undefined,
+}) {
+  const base = String(baseUrl || 'http://localhost:11434').trim().replace(/\/+$/, '');
+  const targetLabel = LANG_LABELS_CLIENT[targetLang] || targetLang;
+  const sourceNote = sourceLang && sourceLang !== 'auto'
+    ? `from ${LANG_LABELS_CLIENT[sourceLang] || sourceLang} `
+    : '';
+  const contextNote = context?.title
+    ? `\nArticle title for context (do not output this line): "${context.title}"`
+    : '';
+
+  const payload = {
+    model,
+    stream: false,
+    options: { temperature: 0.1 },
+    messages: [
+      {
+        role: 'system',
+        content: `You are a professional, accurate translator. Translate the user's text ${sourceNote}into natural, idiomatic ${targetLabel}. Preserve meaning, tone, numbers, code identifiers, and formatting. Output ONLY the translated text with no quotes, notes, or explanations.${contextNote}`,
+      },
+      { role: 'user', content: text },
+    ],
+  };
+  if (/^(qwen3|deepseek-r1)/i.test(model)) payload.think = false;
+
+  const res = await fetch(`${base}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: signal || AbortSignal.timeout(60000),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Ollama HTTP ${res.status}: ${errText.slice(0, 160)}`);
+  }
+  const data = await res.json();
+  const translatedText = cleanLlmTextClient(data?.message?.content);
+  if (!translatedText) throw new Error('Ollama returned an empty response');
+  return {
+    translatedText,
+    detectedLang: sourceLang || 'auto',
+    provider: `ollama:${model} (local)`,
+    cached: false,
+  };
+}
+
+async function ollamaDirectTranslateBlocks({
+  baseUrl,
+  model,
+  blocks,
+  sourceLang = 'auto',
+  targetLang = 'zh-CN',
+  context = null,
+  signal = undefined,
+}) {
+  const base = String(baseUrl || 'http://localhost:11434').trim().replace(/\/+$/, '');
+  const splitItems = blocks.map((b) => splitLeadingBulletClient(b.text || b.original || ''));
+  const results = new Array(blocks.length);
+  const missIndices = [];
+  const missTexts = [];
+
+  for (let i = 0; i < blocks.length; i += 1) {
+    const raw = blocks[i].text ?? blocks[i].original ?? '';
+    const { body } = splitItems[i];
+    if (!body || isNonTranslatableClient(body)) {
+      results[i] = raw;
+      continue;
+    }
+    if (sourceLang && sourceLang !== 'auto' && sourceLang === targetLang) {
+      results[i] = raw;
+      continue;
+    }
+    missIndices.push(i);
+    missTexts.push(body);
+  }
+
+  if (!missTexts.length) {
+    return { translationProvider: `ollama:${model} (local)`, translations: results };
+  }
+
+  if (missTexts.length === 1) {
+    const single = await ollamaDirectTranslateSingle({
+      baseUrl: base,
+      model,
+      text: missTexts[0],
+      sourceLang,
+      targetLang,
+      context,
+      signal,
+    });
+    const idx = missIndices[0];
+    results[idx] = `${splitItems[idx].prefix}${single.translatedText}`;
+    return { translationProvider: single.provider, translations: results };
+  }
+
+  const targetLabel = LANG_LABELS_CLIENT[targetLang] || targetLang;
+  const sourceNote = sourceLang && sourceLang !== 'auto'
+    ? `from ${LANG_LABELS_CLIENT[sourceLang] || sourceLang} `
+    : '';
+  const contextLines = [];
+  if (context?.title) contextLines.push(`Article title: ${context.title}`);
+  if (context?.prevContext) contextLines.push(`Preceding context (reference only, do NOT translate): ${context.prevContext}`);
+
+  const systemPrompt = [
+    `You are a professional translator specializing in natural, idiomatic ${targetLabel}.`,
+    `Translate each item in the input JSON array ${sourceNote}into ${targetLabel}.`,
+    `Maintain consistent terminology, tone, and context across all items.`,
+    `Return ONLY a valid JSON object of the exact form {"translations": ["...", ...]} with EXACTLY ${missTexts.length} strings in the exact same order. Do not merge or split items.`,
+    ...contextLines,
+  ].join('\n');
+
+  const payload = {
+    model,
+    stream: false,
+    format: 'json',
+    options: { temperature: 0.1 },
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: JSON.stringify({ items: missTexts }) },
+    ],
+  };
+  if (/^(qwen3|deepseek-r1)/i.test(model)) payload.think = false;
+
+  const res = await fetch(`${base}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: signal || AbortSignal.timeout(90000),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Ollama HTTP ${res.status}: ${errText.slice(0, 160)}`);
+  }
+  const data = await res.json();
+  try {
+    const parsedList = parseLlmBatchJsonClient(data?.message?.content || '', missTexts.length);
+    for (let j = 0; j < missIndices.length; j += 1) {
+      const idx = missIndices[j];
+      results[idx] = `${splitItems[idx].prefix}${parsedList[j]}`;
+    }
+  } catch {
+    // Malformed JSON fallback: translate each item individually via direct Ollama
+    for (let j = 0; j < missIndices.length; j += 1) {
+      const idx = missIndices[j];
+      const single = await ollamaDirectTranslateSingle({
+        baseUrl: base,
+        model,
+        text: missTexts[j],
+        sourceLang,
+        targetLang,
+        context,
+        signal,
+      });
+      results[idx] = `${splitItems[idx].prefix}${single.translatedText}`;
+    }
+  }
+
+  return { translationProvider: `ollama:${model} (local)`, translations: results };
+}
+
+async function ollamaDirectTest({ baseUrl, model, targetLang = 'zh-CN' }) {
+  const started = performance.now();
+  const base = String(baseUrl || 'http://localhost:11434').trim().replace(/\/+$/, '');
+  let models = [];
+  try {
+    models = await ollamaDirectGetModels(base);
+  } catch {
+    return {
+      ok: false,
+      stage: 'connect',
+      models: [],
+      error: t('settings.llmDirectCorsHint', { url: base, origin: window.location.origin }),
+    };
+  }
+
+  if (!models.length) {
+    return {
+      ok: false,
+      stage: 'model',
+      models: [],
+      error: 'Ollama is online, but no models are installed yet (e.g. run: ollama pull qwen2.5:14b).',
+    };
+  }
+
+  let resolvedModel = String(model || '').trim();
+  const hasExact = resolvedModel && models.some((m) => m === resolvedModel || m === `${resolvedModel}:latest`);
+  if (!resolvedModel || !hasExact) {
+    // Auto-select first installed model if user had an old/missing default like qwen2.5:7b
+    resolvedModel = models[0];
+  }
+
+  try {
+    const sampleOriginal = 'Hello, world!';
+    const res = await ollamaDirectTranslateSingle({
+      baseUrl: base,
+      model: resolvedModel,
+      text: sampleOriginal,
+      sourceLang: 'en',
+      targetLang,
+    });
+    return {
+      ok: true,
+      type: 'ollama',
+      model: resolvedModel,
+      models,
+      provider: res.provider,
+      sampleOriginal,
+      sampleTranslated: res.translatedText,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      stage: 'translate',
+      models,
+      error: err.message,
+    };
+  }
+}
+
+/**
+ * Unified block translation helper for Image OCR, Article inline image OCR, and Article Reader.
+ * Automatically routes localhost Ollama directly from the browser when hosted remotely,
+ * and seamlessly falls back to the free backend channel if local Ollama is unreachable.
+ */
+async function translateBlocksSmart({ blocks, sourceLang, targetLang, context = null, signal = undefined }) {
+  const llmConfig = getActiveLlmConfig();
+  let fallbackFrom = null;
+  let fallbackReason = null;
+
+  if (llmConfig?.type === 'ollama' && shouldUseDirectBrowserOllama(llmConfig.baseUrl)) {
+    try {
+      return await ollamaDirectTranslateBlocks({
+        baseUrl: llmConfig.baseUrl,
+        model: llmConfig.model,
+        blocks,
+        sourceLang,
+        targetLang,
+        context,
+        signal,
+      });
+    } catch (err) {
+      if (err.name === 'AbortError') throw err;
+      fallbackFrom = `ollama:${llmConfig.model}`;
+      fallbackReason = err.message;
+    }
+  }
+
+  const backendLlmConfig =
+    llmConfig?.type === 'ollama' && shouldUseDirectBrowserOllama(llmConfig.baseUrl)
+      ? null
+      : llmConfig;
+
+  const transRes = await fetch('./api/translate-blocks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify({
+      blocks: blocks.map((b) => ({ text: b.text ?? b.original ?? '' })),
+      sourceLang,
+      targetLang,
+      freeProvider: state.prefs.freeProvider === 'ollama' ? 'auto' : state.prefs.freeProvider,
+      ollamaUrl: state.prefs.ollamaUrl,
+      ollamaModel: state.prefs.ollamaModel,
+      llmConfig: backendLlmConfig,
+      context,
+    }),
+  });
+  const transJson = await transRes.json();
+  if (!transRes.ok) throw new Error(transJson.error || `HTTP ${transRes.status}`);
+  if (fallbackFrom && !transJson.fallbackFrom) {
+    transJson.fallbackFrom = fallbackFrom;
+    transJson.fallbackReason = fallbackReason;
+  }
+  return transJson;
+}
 
 function loadJson(key, fallback) {
   try {
@@ -1006,6 +1387,37 @@ async function runTextTranslation(saveToHistory = true) {
       }
     }
 
+    if (!result && llmConfig?.type === 'ollama' && shouldUseDirectBrowserOllama(llmConfig.baseUrl)) {
+      try {
+        result = await ollamaDirectTranslateSingle({
+          baseUrl: llmConfig.baseUrl,
+          model: llmConfig.model,
+          text,
+          sourceLang,
+          targetLang,
+          signal: state.textAbortController.signal,
+        });
+      } catch (err) {
+        if (err.name === 'AbortError') throw err;
+        // Fall back seamlessly to free server engine without re-attempting VPS localhost
+        const res = await fetch('./api/translate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: state.textAbortController.signal,
+          body: JSON.stringify({
+            text,
+            sourceLang,
+            targetLang,
+            freeProvider: state.prefs.freeProvider === 'ollama' ? 'auto' : state.prefs.freeProvider,
+            llmConfig: null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        result = { ...data, fallbackFrom: `ollama:${llmConfig.model}`, fallbackReason: err.message };
+      }
+    }
+
     if (!result) {
       const res = await fetch('./api/translate', {
         method: 'POST',
@@ -1560,22 +1972,12 @@ async function translateCurrentImage({ forceOcr = false } = {}) {
         translationProvider = browserBatch.provider;
         translations = browserBatch.translations;
       } else {
-        const transRes = await fetch('./api/translate-blocks', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+        const transJson = await translateBlocksSmart({
+          blocks: boxes.map((b) => ({ text: b.text })),
+          sourceLang,
+          targetLang,
           signal: controller.signal,
-          body: JSON.stringify({
-            blocks: boxes.map((b) => ({ text: b.text })),
-            sourceLang,
-            targetLang,
-            freeProvider: state.prefs.freeProvider === 'ollama' ? 'auto' : state.prefs.freeProvider,
-            ollamaUrl: state.prefs.ollamaUrl,
-            ollamaModel: state.prefs.ollamaModel,
-            llmConfig,
-          }),
         });
-        const transJson = await transRes.json();
-        if (!transRes.ok) throw new Error(transJson.error || `HTTP ${transRes.status}`);
         translationProvider = transJson.translationProvider || 'google-fast';
         translations = transJson.translations || [];
       }
@@ -1894,22 +2296,11 @@ function createArticleImageFigure(imgUrl, caption = '') {
         return;
       }
 
-      const llmConfig = getActiveLlmConfig();
-      const transRes = await fetch('./api/translate-blocks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          blocks: boxes.map((b) => ({ text: b.text })),
-          sourceLang: el.sourceLang.value,
-          targetLang: el.targetLang.value,
-          freeProvider: state.prefs.freeProvider === 'ollama' ? 'auto' : state.prefs.freeProvider,
-          ollamaUrl: state.prefs.ollamaUrl,
-          ollamaModel: state.prefs.ollamaModel,
-          llmConfig,
-        }),
+      const transJson = await translateBlocksSmart({
+        blocks: boxes.map((b) => ({ text: b.text })),
+        sourceLang: el.sourceLang.value,
+        targetLang: el.targetLang.value,
       });
-      const transJson = await transRes.json();
-      if (!transRes.ok) throw new Error(transJson.error || `HTTP ${transRes.status}`);
 
       const mergedBlocks = boxes.map((box, i) => ({
         ...box,
@@ -2147,23 +2538,13 @@ async function translateLoadedArticle() {
       if (controller.signal.aborted || state.articleSeq !== runSeq) return;
       const slice = queue.slice(offset, offset + batchSize);
 
-      const res = await fetch('./api/translate-blocks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const data = await translateBlocksSmart({
+        blocks: slice.map((item) => ({ text: item.text })),
+        sourceLang,
+        targetLang,
+        context: { title: article.title || '', prevContext },
         signal: controller.signal,
-        body: JSON.stringify({
-          blocks: slice.map((item) => ({ text: item.text })),
-          sourceLang,
-          targetLang,
-          freeProvider: state.prefs.freeProvider === 'ollama' ? 'auto' : state.prefs.freeProvider,
-          ollamaUrl: state.prefs.ollamaUrl,
-          ollamaModel: state.prefs.ollamaModel,
-          llmConfig,
-          context: { title: article.title || '', prevContext },
-        }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
       if (controller.signal.aborted || state.articleSeq !== runSeq) return;
 
@@ -2373,14 +2754,24 @@ function renderDetectedOllamaModels(models) {
 
 async function probeOllamaModelsQuietly() {
   try {
-    const url = encodeURIComponent(el.inputOllamaUrl.value.trim() || 'http://localhost:11434');
-    const res = await fetch(`./api/ollama-status?url=${url}`);
-    const data = await res.json();
-    if (data.available && Array.isArray(data.models) && data.models.length) {
-      renderDetectedOllamaModels(data.models);
-      if (!el.inputOllamaModel.value.trim()) {
-        el.inputOllamaModel.value = data.models[0];
+    const rawUrl = el.inputOllamaUrl.value.trim() || 'http://localhost:11434';
+    let models = [];
+    if (shouldUseDirectBrowserOllama(rawUrl)) {
+      models = await ollamaDirectGetModels(rawUrl);
+    } else {
+      const res = await fetch(`./api/ollama-status?url=${encodeURIComponent(rawUrl)}`);
+      const data = await res.json();
+      if (data.available && Array.isArray(data.models)) {
+        models = data.models;
       }
+    }
+    if (models.length) {
+      const cur = el.inputOllamaModel.value.trim();
+      const curExists = cur && models.some((m) => m === cur || m === `${cur}:latest`);
+      if (!cur || !curExists) {
+        el.inputOllamaModel.value = models[0];
+      }
+      renderDetectedOllamaModels(models);
     }
   } catch {
     // Silent probe
@@ -2764,24 +3155,35 @@ el.btnTestLlm.addEventListener('click', async () => {
   el.llmStatusBox.textContent = t('settings.llmTesting');
 
   try {
-    const res = await fetch('./api/llm-test', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        type,
+    let data;
+    if (type === 'ollama' && shouldUseDirectBrowserOllama(baseUrl)) {
+      data = await ollamaDirectTest({
         baseUrl,
-        apiKey,
         model,
         targetLang: el.targetLang.value || 'zh-CN',
-      }),
-    });
-    const data = await res.json();
+      });
+    } else {
+      const res = await fetch('./api/llm-test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type,
+          baseUrl,
+          apiKey,
+          model,
+          targetLang: el.targetLang.value || 'zh-CN',
+        }),
+      });
+      data = await res.json();
+    }
 
     if (type === 'ollama' && Array.isArray(data.models) && data.models.length) {
-      renderDetectedOllamaModels(data.models);
-      if (!el.inputOllamaModel.value.trim() && data.model) {
+      if (data.model) {
         el.inputOllamaModel.value = data.model;
+      } else if (!el.inputOllamaModel.value.trim()) {
+        el.inputOllamaModel.value = data.models[0];
       }
+      renderDetectedOllamaModels(data.models);
     }
 
     if (data.ok) {

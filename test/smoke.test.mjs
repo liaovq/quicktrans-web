@@ -162,7 +162,7 @@ test('HTTP server serves compressed static assets with ETag, 304, and immutable 
     const notMod = await fetch(`${base}/`, { headers: { 'If-None-Match': etag } });
     assert.equal(notMod.status, 304);
 
-    const cssRes = await fetch(`${base}/styles.css?v=1.5.0`);
+    const cssRes = await fetch(`${base}/styles.css?v=1.5.1`);
     assert.equal(cssRes.status, 200);
     assert.match(cssRes.headers.get('cache-control') || '', /immutable/);
 
