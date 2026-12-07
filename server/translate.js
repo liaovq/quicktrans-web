@@ -24,12 +24,14 @@ const MYMEMORY_CODES = {
 };
 
 const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const CACHE_MAX_ENTRIES = 1000;
+const CACHE_MAX_ENTRIES = 1500;
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const COOLDOWN_MS = 30 * 1000; // 30s circuit-breaker cooldown after HTTP 429 / CAPTCHA
 const OLLAMA_STATUS_TTL_MS = 15 * 1000;
 const BATCH_MAX_ITEMS = 30;
 const BATCH_MAX_CHARS = 3500;
+const LLM_BATCH_MAX_ITEMS = 8;
+const LLM_BATCH_MAX_CHARS = 2400;
 
 /** @type {Map<string, { translatedText: string, detectedLang: string, provider: string, expiresAt: number }>} */
 const translationCache = new Map();
@@ -282,32 +284,104 @@ async function translateViaMyMemory(text, sourceLang, targetLang) {
 }
 
 /**
+ * Strip accidental <think>...</think> blocks or outer markdown quotes from LLM outputs.
+ */
+function cleanLlmTranslation(raw) {
+  let out = String(raw || '').trim();
+  out = out.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  return out;
+}
+
+/**
+ * Normalize OpenAI-compatible chat completions endpoint URL.
+ */
+export function resolveOpenAiChatUrl(baseUrl) {
+  const cleaned = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!cleaned) throw new Error('Missing LLM API Base URL');
+  if (/\/chat\/completions$/i.test(cleaned)) return cleaned;
+  if (/\/v\d+(?:beta)?$/i.test(cleaned)) return `${cleaned}/chat/completions`;
+  return `${cleaned}/v1/chat/completions`;
+}
+
+/**
+ * Normalize optional LLM config from request body (supports both new `llmConfig`
+ * and legacy `ollamaUrl`/`ollamaModel` fields).
+ */
+export function normalizeLlmConfig({ llmConfig, freeProvider, ollamaUrl, ollamaModel } = {}) {
+  if (llmConfig && typeof llmConfig === 'object' && llmConfig.enabled) {
+    const type = llmConfig.type === 'openai' ? 'openai' : 'ollama';
+    const baseUrl = String(
+      llmConfig.baseUrl || (type === 'ollama' ? ollamaUrl || 'http://localhost:11434' : '')
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    const model = String(llmConfig.model || (type === 'ollama' ? ollamaModel || '' : '')).trim();
+    const apiKey = String(llmConfig.apiKey || '').trim();
+    if (baseUrl && model) {
+      return { enabled: true, type, baseUrl, apiKey, model };
+    }
+  }
+  if (freeProvider === 'ollama') {
+    return {
+      enabled: true,
+      type: 'ollama',
+      baseUrl: String(ollamaUrl || 'http://localhost:11434').trim().replace(/\/+$/, ''),
+      apiKey: '',
+      model: String(ollamaModel || 'qwen2.5:14b').trim(),
+    };
+  }
+  return null;
+}
+
+function getEffectiveProviderScope(freeProvider, normalizedLlm) {
+  if (normalizedLlm?.enabled) {
+    return `llm:${normalizedLlm.type}:${normalizedLlm.model}`;
+  }
+  return freeProvider || 'auto';
+}
+
+/**
  * Optional local translation via Ollama (http://localhost:11434).
  */
-export async function translateViaOllama({ text, sourceLang, targetLang, ollamaUrl, ollamaModel }) {
+export async function translateViaOllama({
+  text,
+  sourceLang,
+  targetLang,
+  ollamaUrl,
+  ollamaModel,
+  context,
+}) {
   const base = (ollamaUrl || 'http://localhost:11434').trim().replace(/\/+$/, '');
-  const model = (ollamaModel || 'qwen2.5:7b').trim();
+  const model = (ollamaModel || 'qwen2.5:14b').trim();
   const targetLabel = getLangLabel(targetLang);
   const sourceNote = sourceLang && sourceLang !== 'auto'
     ? `from ${getLangLabel(sourceLang)} `
     : '';
+  const contextNote = context?.title
+    ? `\nArticle title for context (do not translate this line unless it appears in user text): "${context.title}"`
+    : '';
+
+  const payload = {
+    model,
+    stream: false,
+    options: { temperature: 0.1 },
+    messages: [
+      {
+        role: 'system',
+        content: `You are a professional, accurate translator. Translate the user's text ${sourceNote}into natural, idiomatic ${targetLabel}. Preserve meaning, tone, numbers, code identifiers, and formatting. Output ONLY the translated text with no quotes, notes, or explanations.${contextNote}`,
+      },
+      { role: 'user', content: text },
+    ],
+  };
+  if (/^(qwen3|deepseek-r1)/i.test(model)) {
+    payload.think = false;
+  }
 
   const res = await fetch(`${base}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      stream: false,
-      options: { temperature: 0.1 },
-      messages: [
-        {
-          role: 'system',
-          content: `You are a fast, accurate translator. Translate the user's text ${sourceNote}into ${targetLabel}. Output ONLY the translated text with no quotes, notes, or explanations.`,
-        },
-        { role: 'user', content: text },
-      ],
-    }),
-    signal: AbortSignal.timeout(30000),
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(60000),
   });
 
   if (!res.ok) {
@@ -315,11 +389,353 @@ export async function translateViaOllama({ text, sourceLang, targetLang, ollamaU
     throw new Error(`Ollama HTTP ${res.status}: ${errText.slice(0, 200)}`);
   }
   const data = await res.json();
-  const translatedText = data?.message?.content?.trim();
+  const translatedText = cleanLlmTranslation(data?.message?.content);
   if (!translatedText) {
     throw new Error('Ollama returned an empty response');
   }
   return { translatedText, detectedLang: sourceLang || 'auto', provider: `ollama:${model}` };
+}
+
+/**
+ * Translation via OpenAI-compatible Chat Completions API (DeepSeek / Gemini / OpenAI / OpenRouter).
+ */
+export async function translateViaOpenAiCompatible({
+  text,
+  sourceLang,
+  targetLang,
+  baseUrl,
+  apiKey,
+  model,
+  context,
+}) {
+  const endpoint = resolveOpenAiChatUrl(baseUrl);
+  const targetLabel = getLangLabel(targetLang);
+  const sourceNote = sourceLang && sourceLang !== 'auto'
+    ? `from ${getLangLabel(sourceLang)} `
+    : '';
+  const contextNote = context?.title
+    ? `\nArticle title for context (do not output this line): "${context.title}"`
+    : '';
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model,
+      temperature: 0.1,
+      messages: [
+        {
+          role: 'system',
+          content: `You are a professional, accurate translator. Translate the user's text ${sourceNote}into natural, idiomatic ${targetLabel}. Preserve meaning, tone, numbers, code identifiers, and formatting. Output ONLY the translated text with no quotes, notes, or explanations.${contextNote}`,
+        },
+        { role: 'user', content: text },
+      ],
+    }),
+    signal: AbortSignal.timeout(45000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`LLM HTTP ${res.status}: ${errText.slice(0, 200)}`);
+  }
+  const data = await res.json();
+  const translatedText = cleanLlmTranslation(data?.choices?.[0]?.message?.content);
+  if (!translatedText) {
+    throw new Error('LLM returned an empty response');
+  }
+  return { translatedText, detectedLang: sourceLang || 'auto', provider: `llm:${model}` };
+}
+
+async function translateSingleViaLlm({ text, sourceLang, targetLang, llm, context }) {
+  if (llm.type === 'openai') {
+    return translateViaOpenAiCompatible({
+      text,
+      sourceLang,
+      targetLang,
+      baseUrl: llm.baseUrl,
+      apiKey: llm.apiKey,
+      model: llm.model,
+      context,
+    });
+  }
+  return translateViaOllama({
+    text,
+    sourceLang,
+    targetLang,
+    ollamaUrl: llm.baseUrl,
+    ollamaModel: llm.model,
+    context,
+  });
+}
+
+/**
+ * Parse a structured JSON batch response from an LLM: expects `{ "translations": [...] }`
+ * or a plain JSON string array matching `expectedCount`. Exported for unit testing.
+ */
+export function parseLlmBatchJson(rawContent, expectedCount) {
+  let cleaned = cleanLlmTranslation(rawContent);
+  // Strip optional ```json ... ``` fences
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(cleaned);
+  if (fence) cleaned = fence[1].trim();
+
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    // Try extracting the outermost JSON object or array
+    const objStart = cleaned.indexOf('{');
+    const objEnd = cleaned.lastIndexOf('}');
+    const arrStart = cleaned.indexOf('[');
+    const arrEnd = cleaned.lastIndexOf(']');
+    const candidate =
+      objStart !== -1 && objEnd > objStart && (arrStart === -1 || objStart < arrStart)
+        ? cleaned.slice(objStart, objEnd + 1)
+        : arrStart !== -1 && arrEnd > arrStart
+          ? cleaned.slice(arrStart, arrEnd + 1)
+          : '';
+    if (!candidate) throw new Error('LLM did not return valid JSON');
+    parsed = JSON.parse(candidate);
+  }
+
+  let list = null;
+  if (Array.isArray(parsed)) {
+    list = parsed;
+  } else if (parsed && Array.isArray(parsed.translations)) {
+    list = parsed.translations;
+  } else if (parsed && typeof parsed === 'object') {
+    // Support indexed object fallback {"0": "...", "1": "..."}
+    const indexed = [];
+    let allPresent = true;
+    for (let i = 0; i < expectedCount; i += 1) {
+      if (typeof parsed[String(i)] === 'string') {
+        indexed.push(parsed[String(i)]);
+      } else {
+        allPresent = false;
+        break;
+      }
+    }
+    if (allPresent) list = indexed;
+  }
+
+  if (!Array.isArray(list) || list.length !== expectedCount) {
+    throw new Error(`LLM batch count mismatch: expected ${expectedCount}, got ${Array.isArray(list) ? list.length : 'invalid'}`);
+  }
+
+  return list.map((item) => {
+    if (typeof item === 'string') return item.trim();
+    if (item && typeof item === 'object' && typeof item.text === 'string') return item.text.trim();
+    throw new Error('LLM batch element is not a string');
+  });
+}
+
+/**
+ * Translate a chunk of 1..N paragraphs in a single context-aware LLM call with strict JSON output.
+ */
+async function translateBatchChunkViaLlm({ texts, sourceLang, targetLang, llm, context }) {
+  if (texts.length === 1) {
+    const single = await translateSingleViaLlm({
+      text: texts[0],
+      sourceLang,
+      targetLang,
+      llm,
+      context,
+    });
+    return [{ translatedText: single.translatedText, detectedLang: single.detectedLang, provider: single.provider }];
+  }
+
+  const targetLabel = getLangLabel(targetLang);
+  const sourceNote = sourceLang && sourceLang !== 'auto'
+    ? `from ${getLangLabel(sourceLang)} `
+    : '';
+  const contextLines = [];
+  if (context?.title) contextLines.push(`Article title: ${context.title}`);
+  if (context?.prevContext) contextLines.push(`Preceding context (for reference only, do NOT translate): ${context.prevContext}`);
+
+  const systemPrompt = [
+    `You are a professional translator specializing in natural, idiomatic ${targetLabel}.`,
+    `Translate each item in the input JSON array ${sourceNote}into ${targetLabel}.`,
+    `Maintain consistent terminology, tone, and context across all items.`,
+    `Keep code identifiers, brand names, and numbers accurate.`,
+    `Return ONLY a valid JSON object of the exact form {"translations": ["...", ...]} with EXACTLY ${texts.length} strings in the exact same order. Do not merge or split items.`,
+    ...contextLines,
+  ].join('\n');
+
+  const userPayload = JSON.stringify({ items: texts });
+  let rawContent = '';
+  let providerLabel = '';
+
+  if (llm.type === 'openai') {
+    const endpoint = resolveOpenAiChatUrl(llm.baseUrl);
+    const headers = { 'Content-Type': 'application/json' };
+    if (llm.apiKey) headers.Authorization = `Bearer ${llm.apiKey}`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: llm.model,
+        temperature: 0.1,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPayload },
+        ],
+      }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`LLM HTTP ${res.status}: ${errText.slice(0, 200)}`);
+    }
+    const data = await res.json();
+    rawContent = data?.choices?.[0]?.message?.content || '';
+    providerLabel = `llm:${llm.model}`;
+  } else {
+    const payload = {
+      model: llm.model,
+      stream: false,
+      format: 'json',
+      options: { temperature: 0.1 },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPayload },
+      ],
+    };
+    if (/^(qwen3|deepseek-r1)/i.test(llm.model)) {
+      payload.think = false;
+    }
+    const res = await fetch(`${llm.baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(90000),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Ollama HTTP ${res.status}: ${errText.slice(0, 200)}`);
+    }
+    const data = await res.json();
+    rawContent = data?.message?.content || '';
+    providerLabel = `ollama:${llm.model}`;
+  }
+
+  const parsedList = parseLlmBatchJson(rawContent, texts.length);
+  return parsedList.map((translatedText) => ({
+    translatedText,
+    detectedLang: sourceLang || 'auto',
+    provider: providerLabel,
+  }));
+}
+
+/**
+ * Real connectivity + live translation test for Settings modal ("Check & Test LLM").
+ */
+export async function testLlmConfig({ type = 'ollama', baseUrl, apiKey = '', model = '', targetLang = 'zh-CN' }) {
+  const started = performance.now();
+  const cleanedType = type === 'openai' ? 'openai' : 'ollama';
+  const cleanedUrl = String(baseUrl || (cleanedType === 'ollama' ? 'http://localhost:11434' : ''))
+    .trim()
+    .replace(/\/+$/, '');
+  let cleanedModel = String(model || '').trim();
+
+  if (!cleanedUrl) {
+    return { ok: false, stage: 'config', error: 'Missing endpoint URL' };
+  }
+
+  if (cleanedType === 'ollama') {
+    const status = await getOllamaStatus(cleanedUrl, { forceRefresh: true });
+    if (!status.available) {
+      return {
+        ok: false,
+        stage: 'connect',
+        models: [],
+        error: `Cannot connect to Ollama at ${cleanedUrl}. Make sure Ollama is running (ollama serve).`,
+      };
+    }
+    if (!status.models.length) {
+      return {
+        ok: false,
+        stage: 'model',
+        models: [],
+        error: 'Ollama is online, but no models are installed yet (e.g. run: ollama pull qwen2.5:14b).',
+      };
+    }
+    if (!cleanedModel) {
+      cleanedModel = status.models[0];
+    } else {
+      const exactOrLatest = status.models.some(
+        (m) => m === cleanedModel || m === `${cleanedModel}:latest`
+      );
+      if (!exactOrLatest) {
+        return {
+          ok: false,
+          stage: 'model',
+          models: status.models,
+          error: `Model "${cleanedModel}" not found in Ollama. Installed: ${status.models.join(', ')}`,
+        };
+      }
+    }
+
+    try {
+      const sampleOriginal = 'Hello, world!';
+      const res = await translateViaOllama({
+        text: sampleOriginal,
+        sourceLang: 'en',
+        targetLang,
+        ollamaUrl: cleanedUrl,
+        ollamaModel: cleanedModel,
+      });
+      return {
+        ok: true,
+        type: 'ollama',
+        model: cleanedModel,
+        models: status.models,
+        provider: res.provider,
+        sampleOriginal,
+        sampleTranslated: res.translatedText,
+        latencyMs: Math.round(performance.now() - started),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        stage: 'translate',
+        models: status.models,
+        error: err.message,
+      };
+    }
+  }
+
+  // OpenAI-compatible API test
+  if (!cleanedModel) {
+    return { ok: false, stage: 'config', error: 'Missing model name (e.g. deepseek-chat, gpt-4o-mini, gemini-2.5-flash)' };
+  }
+  try {
+    const sampleOriginal = 'Hello, world!';
+    const res = await translateViaOpenAiCompatible({
+      text: sampleOriginal,
+      sourceLang: 'en',
+      targetLang,
+      baseUrl: cleanedUrl,
+      apiKey,
+      model: cleanedModel,
+    });
+    return {
+      ok: true,
+      type: 'openai',
+      model: cleanedModel,
+      provider: res.provider,
+      sampleOriginal,
+      sampleTranslated: res.translatedText,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      stage: 'translate',
+      error: err.message,
+    };
+  }
 }
 
 /**
@@ -414,7 +830,8 @@ export function chunkTextsForBatch(texts, maxItems = BATCH_MAX_ITEMS, maxChars =
 }
 
 /**
- * Translate single text using the fast free/local engine cascade with LRU cache.
+ * Translate single text using configured priority LLM (with automatic free fallback)
+ * or the fast free engine cascade with LRU cache.
  */
 export async function translateFreeOrLocal({
   text,
@@ -423,6 +840,8 @@ export async function translateFreeOrLocal({
   freeProvider = 'auto',
   ollamaUrl,
   ollamaModel,
+  llmConfig,
+  context,
 }) {
   if (!text || !text.trim()) {
     return { translatedText: '', detectedLang: sourceLang, provider: 'none', cached: false };
@@ -432,14 +851,43 @@ export async function translateFreeOrLocal({
     return { translatedText: text, detectedLang: sourceLang, provider: 'same-lang', cached: false };
   }
 
-  const cacheKey = getCacheKey(freeProvider, sourceLang, targetLang, text);
+  const normalizedLlm = normalizeLlmConfig({ llmConfig, freeProvider, ollamaUrl, ollamaModel });
+  const cacheScope = getEffectiveProviderScope(freeProvider, normalizedLlm);
+  const cacheKey = getCacheKey(cacheScope, sourceLang, targetLang, text);
   const cached = getCachedTranslation(cacheKey);
   if (cached) return cached;
 
-  if (freeProvider === 'ollama') {
-    const res = await translateViaOllama({ text, sourceLang, targetLang, ollamaUrl, ollamaModel });
-    setCachedTranslation(cacheKey, res);
-    return { ...res, cached: false };
+  let fallbackFrom = null;
+  let fallbackReason = null;
+
+  // Priority LLM path (when configured & enabled, or legacy freeProvider === 'ollama')
+  if (normalizedLlm?.enabled) {
+    try {
+      const res = await translateSingleViaLlm({
+        text,
+        sourceLang,
+        targetLang,
+        llm: normalizedLlm,
+        context,
+      });
+      setCachedTranslation(cacheKey, res);
+      return { ...res, cached: false };
+    } catch (err) {
+      if (freeProvider === 'ollama' && !llmConfig?.enabled) {
+        throw err;
+      }
+      console.warn(`[translate] Priority LLM (${normalizedLlm.type}:${normalizedLlm.model}) failed: ${err.message}; falling back to free engine`);
+      fallbackFrom = `${normalizedLlm.type}:${normalizedLlm.model}`;
+      fallbackReason = err.message;
+    }
+  }
+
+  const freeCacheKey = getCacheKey('auto', sourceLang, targetLang, text);
+  if (freeCacheKey !== cacheKey) {
+    const freeCached = getCachedTranslation(freeCacheKey);
+    if (freeCached) {
+      return fallbackFrom ? { ...freeCached, fallbackFrom, fallbackReason } : freeCached;
+    }
   }
 
   const errors = [];
@@ -448,8 +896,10 @@ export async function translateFreeOrLocal({
   if (text.length <= BATCH_MAX_CHARS) {
     try {
       const [first] = await translateGoogleBatchChunk([text], sourceLang, targetLang);
-      setCachedTranslation(cacheKey, first);
-      return { ...first, cached: false };
+      setCachedTranslation(freeCacheKey, first);
+      return fallbackFrom
+        ? { ...first, cached: false, fallbackFrom, fallbackReason }
+        : { ...first, cached: false };
     } catch (err) {
       errors.push(err.message);
     }
@@ -475,8 +925,10 @@ export async function translateFreeOrLocal({
           detectedLang,
           provider: dominantProvider,
         };
-        setCachedTranslation(cacheKey, combined);
-        return { ...combined, cached: false };
+        setCachedTranslation(freeCacheKey, combined);
+        return fallbackFrom
+          ? { ...combined, cached: false, fallbackFrom, fallbackReason }
+          : { ...combined, cached: false };
       } catch (err) {
         errors.push(err.message);
       }
@@ -487,8 +939,10 @@ export async function translateFreeOrLocal({
   if (!isCoolingDown('google-gtx-single')) {
     try {
       const res = await translateViaGoogleGtxSingle(text, sourceLang, targetLang);
-      setCachedTranslation(cacheKey, res);
-      return { ...res, cached: false };
+      setCachedTranslation(freeCacheKey, res);
+      return fallbackFrom
+        ? { ...res, cached: false, fallbackFrom, fallbackReason }
+        : { ...res, cached: false };
     } catch (err) {
       errors.push(err.message);
     }
@@ -498,25 +952,29 @@ export async function translateFreeOrLocal({
   if (!isCoolingDown('mymemory')) {
     try {
       const res = await translateViaMyMemory(text, sourceLang, targetLang);
-      setCachedTranslation(cacheKey, res);
-      return { ...res, cached: false };
+      setCachedTranslation(freeCacheKey, res);
+      return fallbackFrom
+        ? { ...res, cached: false, fallbackFrom, fallbackReason }
+        : { ...res, cached: false };
     } catch (err) {
       errors.push(err.message);
     }
   }
 
-  // 4. Last-resort fallback to local Ollama (cached probe)
-  const ollama = await getOllamaStatus(ollamaUrl);
-  if (ollama.available && ollama.models.length > 0) {
-    const res = await translateViaOllama({
-      text,
-      sourceLang,
-      targetLang,
-      ollamaUrl,
-      ollamaModel: ollamaModel || ollama.models[0],
-    });
-    setCachedTranslation(cacheKey, res);
-    return { ...res, cached: false };
+  // 4. Last-resort fallback to local Ollama (cached probe) if we haven't already tried it
+  if (!normalizedLlm) {
+    const ollama = await getOllamaStatus(ollamaUrl);
+    if (ollama.available && ollama.models.length > 0) {
+      const res = await translateViaOllama({
+        text,
+        sourceLang,
+        targetLang,
+        ollamaUrl,
+        ollamaModel: ollamaModel || ollama.models[0],
+      });
+      setCachedTranslation(freeCacheKey, res);
+      return { ...res, cached: false };
+    }
   }
 
   throw new Error(`Free translation failed (${errors.join(' | ')})`);
@@ -541,8 +999,8 @@ function isNonTranslatableToken(text) {
 }
 
 /**
- * Translate merged paragraph blocks in minimal batched HTTP requests (typically 1 POST for an
- * entire image) with deduplication, LRU caching, and circuit-breaker fallback.
+ * Translate merged paragraph blocks (images or articles) in minimal batched HTTP requests
+ * with deduplication, LRU caching, priority LLM batching + auto-fallback, and circuit-breaker.
  */
 export async function translateBlocksFreeOrLocal({
   blocks,
@@ -551,13 +1009,19 @@ export async function translateBlocksFreeOrLocal({
   freeProvider = 'auto',
   ollamaUrl,
   ollamaModel,
+  llmConfig,
+  context,
 }) {
   if (!blocks.length) return { provider: 'none', translations: [], cacheHits: 0 };
 
+  const normalizedLlm = normalizeLlmConfig({ llmConfig, freeProvider, ollamaUrl, ollamaModel });
+  const cacheScope = getEffectiveProviderScope(freeProvider, normalizedLlm);
   const splitItems = blocks.map((b) => splitLeadingBullet(b.text || b.original || ''));
   const results = new Array(blocks.length);
   const providerCounts = new Map();
   let cacheHits = 0;
+  let fallbackFrom = null;
+  let fallbackReason = null;
 
   // Step 1: Resolve non-translatable tokens, same-language, and LRU cache hits; deduplicate misses
   /** @type {Map<string, number[]>} */
@@ -576,7 +1040,7 @@ export async function translateBlocksFreeOrLocal({
       continue;
     }
 
-    const cacheKey = getCacheKey(freeProvider, sourceLang, targetLang, body);
+    const cacheKey = getCacheKey(cacheScope, sourceLang, targetLang, body);
     const cached = getCachedTranslation(cacheKey);
     if (cached) {
       cacheHits += 1;
@@ -591,89 +1055,144 @@ export async function translateBlocksFreeOrLocal({
 
   const missBodies = [...uniqueMisses.keys()];
 
-  if (missBodies.length > 0) {
-    if (freeProvider === 'ollama') {
-      // Ollama runs locally: limit concurrency to 2
-      let cursor = 0;
-      const worker = async () => {
-        while (cursor < missBodies.length) {
-          const body = missBodies[cursor];
-          cursor += 1;
+  const runFreeBatchForBodies = async (bodies) => {
+    const chunks = chunkTextsForBatch(bodies);
+    for (const chunk of chunks) {
+      const chunkTexts = chunk.map((c) => c.text);
+      try {
+        const batchRes = await translateGoogleBatchChunk(chunkTexts, sourceLang, targetLang);
+        for (let j = 0; j < chunk.length; j += 1) {
+          const body = chunk[j].text;
+          const res = batchRes[j];
+          setCachedTranslation(getCacheKey('auto', sourceLang, targetLang, body), res);
           const indices = uniqueMisses.get(body);
-          try {
-            const res = await translateViaOllama({
-              text: body,
-              sourceLang,
-              targetLang,
-              ollamaUrl,
-              ollamaModel,
-            });
-            setCachedTranslation(getCacheKey(freeProvider, sourceLang, targetLang, body), res);
-            for (const idx of indices) {
-              results[idx] = `${splitItems[idx].prefix}${res.translatedText}`;
-              providerCounts.set(res.provider, (providerCounts.get(res.provider) || 0) + 1);
-            }
-          } catch {
-            for (const idx of indices) {
-              results[idx] = blocks[idx].text ?? blocks[idx].original ?? '';
-            }
+          for (const idx of indices) {
+            results[idx] = `${splitItems[idx].prefix}${res.translatedText}`;
+            providerCounts.set(res.provider, (providerCounts.get(res.provider) || 0) + 1);
           }
         }
-      };
-      await Promise.all(Array.from({ length: Math.min(2, missBodies.length) }, () => worker()));
-    } else {
-      // Fast native batch path: chunk unique bodies and send 1 request per chunk
-      const chunks = chunkTextsForBatch(missBodies);
-      for (const chunk of chunks) {
+      } catch (batchErr) {
+        console.warn(`[translate] Batch chunk failed (${batchErr.message}); falling back per-item`);
+        let cur = 0;
+        const fallbackWorker = async () => {
+          while (cur < chunk.length) {
+            const body = chunk[cur].text;
+            cur += 1;
+            const indices = uniqueMisses.get(body);
+            try {
+              const res = await translateFreeOrLocal({
+                text: body,
+                sourceLang,
+                targetLang,
+                freeProvider: 'auto',
+                ollamaUrl,
+                ollamaModel,
+              });
+              for (const idx of indices) {
+                results[idx] = `${splitItems[idx].prefix}${res.translatedText}`;
+                providerCounts.set(res.provider, (providerCounts.get(res.provider) || 0) + 1);
+              }
+            } catch {
+              for (const idx of indices) {
+                results[idx] = blocks[idx].text ?? blocks[idx].original ?? '';
+              }
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(2, chunk.length) }, () => fallbackWorker()));
+      }
+    }
+  };
+
+  if (missBodies.length > 0) {
+    if (normalizedLlm?.enabled) {
+      // Context-aware LLM batching (8 items / 2400 chars per call) with automatic free fallback
+      const llmChunks = chunkTextsForBatch(missBodies, LLM_BATCH_MAX_ITEMS, LLM_BATCH_MAX_CHARS);
+      const remainingForFree = [];
+      let llmHardDown = false;
+      let prevContext = context?.prevContext || '';
+
+      for (const chunk of llmChunks) {
         const chunkTexts = chunk.map((c) => c.text);
+        if (llmHardDown) {
+          remainingForFree.push(...chunkTexts);
+          continue;
+        }
         try {
-          const batchRes = await translateGoogleBatchChunk(chunkTexts, sourceLang, targetLang);
+          const batchRes = await translateBatchChunkViaLlm({
+            texts: chunkTexts,
+            sourceLang,
+            targetLang,
+            llm: normalizedLlm,
+            context: { ...(context || {}), prevContext },
+          });
           for (let j = 0; j < chunk.length; j += 1) {
             const body = chunk[j].text;
             const res = batchRes[j];
-            setCachedTranslation(getCacheKey(freeProvider, sourceLang, targetLang, body), res);
+            setCachedTranslation(getCacheKey(cacheScope, sourceLang, targetLang, body), res);
             const indices = uniqueMisses.get(body);
             for (const idx of indices) {
               results[idx] = `${splitItems[idx].prefix}${res.translatedText}`;
               providerCounts.set(res.provider, (providerCounts.get(res.provider) || 0) + 1);
             }
           }
-        } catch (batchErr) {
-          console.warn(`[translate] Batch chunk failed (${batchErr.message}); falling back per-item`);
-          // Fallback with gentle concurrency (max 2) through circuit-breaker-protected cascade
-          let cur = 0;
-          const fallbackWorker = async () => {
-            while (cur < chunk.length) {
-              const body = chunk[cur].text;
-              cur += 1;
-              const indices = uniqueMisses.get(body);
-              try {
-                const res = await translateFreeOrLocal({
-                  text: body,
-                  sourceLang,
-                  targetLang,
-                  freeProvider,
-                  ollamaUrl,
-                  ollamaModel,
-                });
-                for (const idx of indices) {
-                  results[idx] = `${splitItems[idx].prefix}${res.translatedText}`;
-                  providerCounts.set(res.provider, (providerCounts.get(res.provider) || 0) + 1);
-                }
-              } catch {
+          prevContext = chunkTexts.slice(-2).join(' ').slice(0, 260);
+        } catch (llmBatchErr) {
+          console.warn(`[translate] LLM batch failed (${llmBatchErr.message}); retrying per-item`);
+          // If it looks like a connection/auth error, immediately fall back to free for the rest
+          const isConnectivityErr = /ECONNREFUSED|fetch failed|HTTP 401|HTTP 403|HTTP 404|timeout|aborted/i.test(
+            llmBatchErr.message
+          );
+          if (isConnectivityErr && !(freeProvider === 'ollama' && !llmConfig?.enabled)) {
+            llmHardDown = true;
+            fallbackFrom = `${normalizedLlm.type}:${normalizedLlm.model}`;
+            fallbackReason = llmBatchErr.message;
+            remainingForFree.push(...chunkTexts);
+            continue;
+          }
+
+          // Otherwise retry items individually via LLM (handles malformed JSON on a specific chunk)
+          for (const body of chunkTexts) {
+            const indices = uniqueMisses.get(body);
+            try {
+              const singleRes = await translateSingleViaLlm({
+                text: body,
+                sourceLang,
+                targetLang,
+                llm: normalizedLlm,
+                context,
+              });
+              setCachedTranslation(getCacheKey(cacheScope, sourceLang, targetLang, body), singleRes);
+              for (const idx of indices) {
+                results[idx] = `${splitItems[idx].prefix}${singleRes.translatedText}`;
+                providerCounts.set(singleRes.provider, (providerCounts.get(singleRes.provider) || 0) + 1);
+              }
+            } catch (itemErr) {
+              if (freeProvider === 'ollama' && !llmConfig?.enabled) {
                 for (const idx of indices) {
                   results[idx] = blocks[idx].text ?? blocks[idx].original ?? '';
                 }
+              } else {
+                fallbackFrom = `${normalizedLlm.type}:${normalizedLlm.model}`;
+                fallbackReason = itemErr.message;
+                remainingForFree.push(body);
               }
             }
-          };
-          await Promise.all(Array.from({ length: Math.min(2, chunk.length) }, () => fallbackWorker()));
+          }
         }
       }
+
+      if (remainingForFree.length > 0) {
+        await runFreeBatchForBodies(remainingForFree);
+      }
+    } else {
+      await runFreeBatchForBodies(missBodies);
     }
   }
 
-  let dominantProvider = freeProvider === 'ollama' ? `ollama:${ollamaModel || 'local'}` : 'google-fast';
+  let dominantProvider = normalizedLlm?.enabled
+    ? `${normalizedLlm.type === 'openai' ? 'llm' : 'ollama'}:${normalizedLlm.model}`
+    : 'google-fast';
   let maxCount = 0;
   for (const [prov, count] of providerCounts.entries()) {
     if (count > maxCount) {
@@ -682,7 +1201,12 @@ export async function translateBlocksFreeOrLocal({
     }
   }
 
-  return { provider: dominantProvider, translations: results, cacheHits };
+  return {
+    provider: dominantProvider,
+    translations: results,
+    cacheHits,
+    ...(fallbackFrom ? { fallbackFrom, fallbackReason } : {}),
+  };
 }
 
 /**

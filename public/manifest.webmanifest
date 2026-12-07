@@ -1,11 +1,20 @@
 {
   "name": "QuickTrans",
   "short_name": "QuickTrans",
-  "description": "Lightweight cross-platform free instant text translation and in-place image translation",
+  "description": "Lightweight cross-platform free instant text, in-place image, and X article bilingual translator",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#f5f5f7",
   "theme_color": "#0071e3",
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  },
   "icons": [
     {
       "src": "./icon-192.png",

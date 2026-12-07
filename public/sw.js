@@ -1,9 +1,9 @@
-const CACHE_VERSION = 'quicktrans-shell-v1.4.0';
+const CACHE_VERSION = 'quicktrans-shell-v1.5.0';
 const APP_SHELL = [
   './',
-  './styles.css?v=1.4.0',
-  './app.js?v=1.4.0',
-  './manifest.webmanifest?v=1.4.0',
+  './styles.css?v=1.5.0',
+  './app.js?v=1.5.0',
+  './manifest.webmanifest?v=1.5.0',
   './icon.svg',
 ];
 

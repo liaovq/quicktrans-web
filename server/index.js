@@ -13,7 +13,12 @@ import {
   translateFreeOrLocal,
   translateBlocksFreeOrLocal,
   getOllamaStatus,
+  testLlmConfig,
 } from './translate.js';
+import {
+  fetchArticleByUrl,
+  fetchProxiedImage,
+} from './article.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
@@ -208,6 +213,55 @@ async function handleApi(req, res, pathname, url) {
     return;
   }
 
+  if (req.method === 'POST' && pathname === '/api/llm-test') {
+    const body = await readJsonBody(req);
+    const result = await testLlmConfig({
+      type: body.type || 'ollama',
+      baseUrl: body.baseUrl,
+      apiKey: body.apiKey,
+      model: body.model,
+      targetLang: body.targetLang || 'zh-CN',
+    });
+    sendJson(res, 200, result);
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/fetch-article') {
+    const t0 = performance.now();
+    const body = await readJsonBody(req);
+    if (!body.url) {
+      sendJson(res, 400, { error: 'Missing url' });
+      return;
+    }
+    const article = await fetchArticleByUrl(body.url);
+    sendJson(res, 200, {
+      ...article,
+      timings: { fetchMs: Math.round(performance.now() - t0) },
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/proxy-image') {
+    const targetUrl = url.searchParams.get('url');
+    if (!targetUrl) {
+      sendJson(res, 400, { error: 'Missing url query parameter' });
+      return;
+    }
+    try {
+      const { buffer, contentType } = await fetchProxiedImage(targetUrl);
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': buffer.length,
+        'Cache-Control': 'public, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(buffer);
+    } catch (err) {
+      sendJson(res, 400, { error: err?.message || 'Image proxy failed' });
+    }
+    return;
+  }
+
   if (req.method === 'POST' && pathname === '/api/translate') {
     const t0 = performance.now();
     const body = await readJsonBody(req);
@@ -218,6 +272,8 @@ async function handleApi(req, res, pathname, url) {
       freeProvider: body.freeProvider || 'auto',
       ollamaUrl: body.ollamaUrl,
       ollamaModel: body.ollamaModel,
+      llmConfig: body.llmConfig,
+      context: body.context,
     });
     sendJson(res, 200, {
       ...result,
@@ -264,7 +320,7 @@ async function handleApi(req, res, pathname, url) {
     const t0 = performance.now();
     const body = await readJsonBody(req);
     const rawBlocks = Array.isArray(body.blocks) ? body.blocks : [];
-    const { provider, translations, cacheHits } = rawBlocks.length
+    const transRes = rawBlocks.length
       ? await translateBlocksFreeOrLocal({
           blocks: rawBlocks.map((b) => (typeof b === 'string' ? { text: b } : b)),
           sourceLang: body.sourceLang || 'auto',
@@ -272,13 +328,18 @@ async function handleApi(req, res, pathname, url) {
           freeProvider: body.freeProvider || 'auto',
           ollamaUrl: body.ollamaUrl,
           ollamaModel: body.ollamaModel,
+          llmConfig: body.llmConfig,
+          context: body.context,
         })
       : { provider: 'none', translations: [], cacheHits: 0 };
 
     sendJson(res, 200, {
-      translationProvider: provider,
-      translations,
-      cacheHits,
+      translationProvider: transRes.provider,
+      translations: transRes.translations,
+      cacheHits: transRes.cacheHits,
+      ...(transRes.fallbackFrom
+        ? { fallbackFrom: transRes.fallbackFrom, fallbackReason: transRes.fallbackReason }
+        : {}),
       timings: { translateMs: Math.round(performance.now() - t0) },
     });
     return;
@@ -294,6 +355,7 @@ async function handleApi(req, res, pathname, url) {
       freeProvider = 'auto',
       ollamaUrl,
       ollamaModel,
+      llmConfig,
     } = body;
 
     if (!imageDataUrl) {
@@ -314,6 +376,7 @@ async function handleApi(req, res, pathname, url) {
           freeProvider,
           ollamaUrl,
           ollamaModel,
+          llmConfig,
         })
       : { provider: 'none', translations: [] };
     const translateMs = Math.round(performance.now() - transStart);

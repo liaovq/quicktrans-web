@@ -7,13 +7,13 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="QuickTrans" />
-  <title>QuickTrans · Free Instant Text &amp; Image Translator</title>
+  <title>QuickTrans · Free Instant Text, Image &amp; Article Translator</title>
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
-  <link rel="manifest" href="./manifest.webmanifest?v=1.4.0" />
-  <link rel="preload" as="style" href="./styles.css?v=1.4.0" />
-  <link rel="preload" as="script" href="./app.js?v=1.4.0" />
-  <link rel="stylesheet" href="./styles.css?v=1.4.0" />
+  <link rel="manifest" href="./manifest.webmanifest?v=1.5.0" />
+  <link rel="preload" as="style" href="./styles.css?v=1.5.0" />
+  <link rel="preload" as="script" href="./app.js?v=1.5.0" />
+  <link rel="stylesheet" href="./styles.css?v=1.5.0" />
   <script>
     (function () {
       try {
@@ -25,7 +25,7 @@
       } catch (e) {}
     })();
   </script>
-  <script defer src="./app.js?v=1.4.0"></script>
+  <script defer src="./app.js?v=1.5.0"></script>
 </head>
 <body>
   <!-- Frosted Apple-style Navigation Bar -->
@@ -51,6 +51,10 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
           <span data-i18n="nav.imageTab">Image</span>
         </button>
+        <button id="tab-article" class="tab-btn" role="tab" aria-selected="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="16" y2="7"/><line x1="8" y1="11" x2="16" y2="11"/><line x1="8" y1="15" x2="13" y2="15"/></svg>
+          <span data-i18n="nav.articleTab">Article</span>
+        </button>
       </nav>
 
       <div class="header-actions">
@@ -65,6 +69,7 @@
         <button id="btn-settings" class="icon-btn" title="Settings &amp; providers" aria-label="Settings" data-i18n-title="header.settingsTitle" data-i18n-aria="header.settings">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span class="hide-sm" data-i18n="header.settings">Settings</span>
+          <span id="llm-active-dot" class="llm-dot hidden" title="LLM Active"></span>
         </button>
       </div>
     </div>
@@ -152,6 +157,10 @@
           data-i18n-placeholder="text.sourcePlaceholder"
           spellcheck="false"
         ></textarea>
+        <div id="text-url-hint" class="url-detect-banner hidden">
+          <span data-i18n="text.urlDetected">Article link detected — read with full layout &amp; images?</span>
+          <button id="btn-open-detected-url" class="primary-soft-btn" type="button" data-i18n="text.openInArticle">Open in Article Reader</button>
+        </div>
         <div class="card-foot">
           <span class="muted-meta" data-i18n="text.shortcut">Shortcut: ⌘ / Ctrl + Enter to translate</span>
           <button id="btn-translate-text" class="primary-btn" data-i18n="text.translate">Translate</button>
@@ -257,11 +266,68 @@
         <div id="blocks-list" class="blocks-list"></div>
       </section>
     </main>
+
+    <!-- Article & X Long-form Reader View -->
+    <main id="view-article" class="article-workspace hidden">
+      <section class="card article-input-card">
+        <div class="article-url-row">
+          <input
+            id="article-url-input"
+            type="url"
+            class="input-clean article-url-input"
+            placeholder="Paste an X Article / X post URL (e.g. https://x.com/.../status/...) or any web article link…"
+            data-i18n-placeholder="article.urlPlaceholder"
+            autocomplete="off"
+          />
+          <button id="btn-fetch-article" class="primary-btn" type="button" data-i18n="article.fetchBtn">Fetch &amp; Translate</button>
+        </div>
+        <div class="article-input-hints">
+          <span class="muted-meta" data-i18n="article.richPasteHint">Tip: For login-walled posts, copy the article in your browser and press ⌘V / Ctrl+V here — images &amp; layout are preserved automatically.</span>
+          <div class="article-input-actions">
+            <button id="btn-article-rich-paste" class="ghost-btn" type="button" data-i18n="article.richPasteBtn">Paste Rich Content</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Article Toolbar & Progress -->
+      <section id="article-toolbar" class="card article-toolbar hidden">
+        <div class="article-toolbar-top">
+          <div class="view-mode-group" role="group" aria-label="Reading mode" data-i18n-aria="article.viewModeAria">
+            <button class="article-mode-btn active" data-mode="bilingual" type="button" data-i18n="article.modeBilingual">Bilingual</button>
+            <button class="article-mode-btn" data-mode="translated" type="button" data-i18n="article.modeTranslated">Translated</button>
+            <button class="article-mode-btn" data-mode="original" type="button" data-i18n="article.modeOriginal">Original</button>
+          </div>
+
+          <div class="article-toolbar-actions">
+            <span id="article-progress-meta" class="muted-meta"></span>
+            <button id="btn-article-retranslate" class="ghost-btn" type="button" data-i18n="article.retranslate">Re-translate</button>
+            <button id="btn-article-copy-md" class="ghost-btn" type="button" data-i18n="article.copyMd">Copy Markdown</button>
+            <button id="btn-article-print" class="ghost-btn" type="button" data-i18n="article.print">Print / PDF</button>
+            <button id="btn-article-clear" class="ghost-btn" type="button" data-i18n="article.clear">Clear</button>
+          </div>
+        </div>
+        <div id="article-progress-track" class="article-progress-track hidden">
+          <div id="article-progress-fill" class="article-progress-fill" style="width: 0%"></div>
+        </div>
+      </section>
+
+      <!-- Empty State -->
+      <section id="article-empty" class="card article-empty-card">
+        <div class="upload-badge">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="16" y2="7"/><line x1="8" y1="11" x2="16" y2="11"/><line x1="8" y1="15" x2="13" y2="15"/></svg>
+        </div>
+        <p class="empty-title" data-i18n="article.emptyTitle">Read X Articles &amp; Long-Form Posts Without Losing Layout or Images</p>
+        <p class="empty-desc" data-i18n="article.emptyDesc">Preserves headings, quotes, lists, code blocks, and embedded images. Click any embedded image to translate its text in-place.</p>
+      </section>
+
+      <!-- Article Reader Surface -->
+      <article id="article-reader" class="card article-reader mode-bilingual hidden"></article>
+    </main>
   </div>
 
   <!-- Lightweight Settings & Channel Preferences Modal -->
   <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-    <div class="modal-card">
+    <div class="modal-card modal-card-wide">
       <div class="modal-head">
         <h2 id="settings-title" data-i18n="settings.title">Settings</h2>
         <button id="btn-close-settings" class="close-btn" aria-label="Close" data-i18n-aria="settings.close">✕</button>
@@ -275,27 +341,73 @@
           <option value="zh-CN">简体中文</option>
         </select>
 
-        <label class="field-label" for="select-free-provider" style="margin-top: 14px;" data-i18n="settings.providerLabel">Default Translation Provider</label>
-        <select id="select-free-provider" class="input-clean">
-          <option value="auto" data-i18n="settings.providerAuto">Smart Free (Chrome On-Device AI → Free Online → Local Ollama)</option>
-          <option value="browser" data-i18n="settings.providerBrowser">Browser Translator API Only (Chrome offline)</option>
-          <option value="ollama" data-i18n="settings.providerOllama">Local Ollama Only (100% private &amp; offline)</option>
-        </select>
+        <!-- Priority LLM Configuration Section -->
+        <div class="settings-section">
+          <div class="settings-section-head">
+            <span class="settings-section-title" data-i18n="settings.llmSectionTitle">Priority LLM Engine (Optional · Higher Accuracy)</span>
+            <span id="llm-badge-pill" class="llm-pill hidden"></span>
+          </div>
+          <p class="settings-hint" data-i18n="settings.llmSectionDesc">When configured and verified, text, images, and articles will prioritize your LLM and automatically fall back to free translation if unavailable.</p>
 
-        <div class="field-grid" style="margin-top: 12px;">
-          <div>
-            <label class="field-label" for="input-ollama-url" data-i18n="settings.ollamaUrl">Ollama URL (Optional)</label>
-            <input id="input-ollama-url" type="text" class="input-clean" value="http://localhost:11434" />
+          <label class="field-label" for="select-llm-type" data-i18n="settings.llmTypeLabel">LLM Mode</label>
+          <select id="select-llm-type" class="input-clean">
+            <option value="none" data-i18n="settings.llmTypeNone">Disabled (Use Free Translation Default)</option>
+            <option value="ollama" data-i18n="settings.llmTypeOllama">Local Ollama (Private · Apple Silicon / Local GPU)</option>
+            <option value="openai" data-i18n="settings.llmTypeOpenai">OpenAI-Compatible API (DeepSeek / Gemini / OpenAI)</option>
+          </select>
+
+          <!-- Ollama fields -->
+          <div id="llm-ollama-fields" class="llm-fields hidden">
+            <div class="field-grid">
+              <div>
+                <label class="field-label" for="input-ollama-url" data-i18n="settings.ollamaUrl">Ollama URL</label>
+                <input id="input-ollama-url" type="text" class="input-clean" value="http://localhost:11434" />
+              </div>
+              <div>
+                <label class="field-label" for="input-ollama-model" data-i18n="settings.ollamaModel">Ollama Model</label>
+                <input id="input-ollama-model" type="text" class="input-clean" value="qwen2.5:14b" list="ollama-models-datalist" />
+                <datalist id="ollama-models-datalist"></datalist>
+              </div>
+            </div>
+            <div id="ollama-detected-models" class="model-chip-row hidden"></div>
           </div>
-          <div>
-            <label class="field-label" for="input-ollama-model" data-i18n="settings.ollamaModel">Ollama Model (Optional)</label>
-            <input id="input-ollama-model" type="text" class="input-clean" value="qwen2.5:7b" />
+
+          <!-- OpenAI-compatible fields -->
+          <div id="llm-openai-fields" class="llm-fields hidden">
+            <div class="preset-chips llm-presets" aria-label="LLM API presets">
+              <button class="chip-btn llm-preset-btn" type="button" data-url="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+              <button class="chip-btn llm-preset-btn" type="button" data-url="https://generativelanguage.googleapis.com/v1beta/openai" data-model="gemini-2.5-flash">Gemini</button>
+              <button class="chip-btn llm-preset-btn" type="button" data-url="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
+              <button class="chip-btn llm-preset-btn" type="button" data-url="https://openrouter.ai/api/v1" data-model="google/gemini-2.5-flash">OpenRouter</button>
+            </div>
+            <div class="field-grid" style="margin-top: 8px;">
+              <div>
+                <label class="field-label" for="input-llm-base-url" data-i18n="settings.llmBaseUrl">API Base URL</label>
+                <input id="input-llm-base-url" type="text" class="input-clean" placeholder="https://api.deepseek.com/v1" />
+              </div>
+              <div>
+                <label class="field-label" for="input-llm-model" data-i18n="settings.llmModel">Model Name</label>
+                <input id="input-llm-model" type="text" class="input-clean" placeholder="deepseek-chat" />
+              </div>
+            </div>
+            <div style="margin-top: 8px;">
+              <label class="field-label" for="input-llm-api-key" data-i18n="settings.llmApiKey">API Key (Stored locally in browser)</label>
+              <input id="input-llm-api-key" type="password" class="input-clean" placeholder="sk-..." autocomplete="off" />
+            </div>
           </div>
+
+          <div id="llm-test-row" class="test-row hidden">
+            <button id="btn-test-llm" class="primary-soft-btn" type="button" data-i18n="settings.testLlm">Check &amp; Test Translation</button>
+            <button id="btn-confirm-llm" class="primary-btn hidden" type="button" data-i18n="settings.confirmUseLlm">Confirm &amp; Use LLM</button>
+          </div>
+          <div id="llm-status-box" class="llm-status-box hidden"></div>
         </div>
-        <div class="test-row">
-          <button id="btn-check-ollama" class="ghost-btn" type="button" data-i18n="settings.checkOllama">Check Local Ollama</button>
-          <span id="ollama-status-text" class="muted-meta"></span>
-        </div>
+
+        <label class="field-label" for="select-free-provider" style="margin-top: 14px;" data-i18n="settings.providerLabel">Default / Fallback Free Channel</label>
+        <select id="select-free-provider" class="input-clean">
+          <option value="auto" data-i18n="settings.providerAuto">Smart Free (Chrome On-Device AI → Free Online)</option>
+          <option value="browser" data-i18n="settings.providerBrowser">Browser Translator API Only (Chrome offline)</option>
+        </select>
       </div>
 
       <div class="modal-foot">
